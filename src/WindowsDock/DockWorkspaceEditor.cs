@@ -8,12 +8,15 @@ namespace WindowsDock;
 
 internal static class DockWorkspaceEditor
 {
+    private sealed record EditorTurn(bool User, string Text);
+    private sealed record Checkpoint(string Workspace, EditorTurn[] Turns, Dictionary<string, string> Observed, string[] Changed, int Step);
     private const int TextLimit = 48_000;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private static readonly HashSet<string> Excluded = new(StringComparer.OrdinalIgnoreCase)
         { ".git", ".codex", ".claude", "node_modules", "bin", "obj", ".env", ".env.local" };
 
-    internal static async Task<string> RunAsync(string workspace, string task, CancellationToken token)
+    internal static async Task<string> RunAsync(string workspace, string task, CancellationToken token, Guid? job = null,
+        Action<string, string, string?>? progress = null)
     {
         const string instructions = """
             You are Bolt. The workspace shell is unavailable. You can still inspect and edit text files directly in the
@@ -29,20 +32,27 @@ internal static class DockWorkspaceEditor
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(workspace));
         if (File.GetAttributes(root).HasFlag(FileAttributes.ReparsePoint))
             throw new ArgumentException("Choose the local project folder directly.");
-        var observed = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        var changed = new List<string>();
-        var turns = new List<(bool User, string Text)> { (true, task) };
-        for (var step = 0; step < 12; step++)
+        Checkpoint? saved = null;
+        var checkpointName = job is { } jobId ? "workspace-job-" + jobId.ToString("N") + ".dat" : null;
+        if (checkpointName != null && DockCredentials.ReadPrivateText(checkpointName) is { } prior)
+            saved = JsonSerializer.Deserialize<Checkpoint>(prior);
+        if (saved != null && !saved.Workspace.Equals(root, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The job checkpoint belongs to a different workspace.");
+        var observed = new Dictionary<string, string>(saved?.Observed ?? [], StringComparer.OrdinalIgnoreCase);
+        var changed = saved?.Changed.ToList() ?? [];
+        var turns = saved?.Turns.Select(turn => (turn.User, turn.Text)).ToList() ?? [(true, task)];
+        var firstStep = saved?.Step ?? 0;
+        for (var step = firstStep; step < firstStep + 12; step++)
         {
             token.ThrowIfCancellationRequested();
             var response = (await CodingSummaryClient.ChatAsync(AssistantProvider.CodexCli, "", instructions, turns, token)).Trim();
             if (response.StartsWith("```json", StringComparison.OrdinalIgnoreCase) && response.EndsWith("```", StringComparison.Ordinal))
                 response = response[7..^3].Trim();
             if (!response.StartsWith('{'))
-                return Describe(response);
+                return Complete(response);
             using var json = JsonDocument.Parse(response, new JsonDocumentOptions { MaxDepth = 8 });
             if (json.RootElement.ValueKind != JsonValueKind.Object || !json.RootElement.TryGetProperty("tool", out _))
-                return Describe(response);
+                return Complete(response);
             var args = json.RootElement;
             string output;
             try
@@ -65,8 +75,19 @@ internal static class DockWorkspaceEditor
             }
             turns.Add((false, response));
             turns.Add((true, JsonSerializer.Serialize(new { toolResult = output })));
+            if (checkpointName != null)
+                DockCredentials.WritePrivateText(checkpointName, JsonSerializer.Serialize(new Checkpoint(root,
+                    turns.Select(turn => new EditorTurn(turn.User, turn.Text)).ToArray(), observed, changed.ToArray(), step + 1)));
+            progress?.Invoke("Workspace editor", output, null);
         }
         return Describe("Reached the workspace tool limit.");
+
+        string Complete(string result)
+        {
+            if (checkpointName != null && File.Exists(DockData.FilePath(checkpointName)))
+                File.Delete(DockData.FilePath(checkpointName));
+            return Describe(result);
+        }
 
         string Describe(string result) => changed.Count == 0 ? "No files changed. " + result
             : $"Workspace text edits: {string.Join(", ", changed.Distinct(StringComparer.OrdinalIgnoreCase))}.\n\n{result}";

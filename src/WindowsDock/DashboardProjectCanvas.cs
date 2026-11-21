@@ -20,7 +20,7 @@ public partial class DashboardWindow
         (DeskItemKind.Sticky, "Sticky note"), (DeskItemKind.Text, "Text box"), (DeskItemKind.Rectangle, "Rectangle"),
         (DeskItemKind.Ellipse, "Ellipse"), (DeskItemKind.Diamond, "Diamond"), (DeskItemKind.Line, "Line"),
         (DeskItemKind.Arrow, "Arrow"), (DeskItemKind.Sticker, "Sticker"), (DeskItemKind.Image, "Picture"),
-        (DeskItemKind.Chart, "Chart"), (DeskItemKind.Table, "Table")
+        (DeskItemKind.Chart, "Chart"), (DeskItemKind.Table, "Table"), (DeskItemKind.Frame, "Frame")
     ];
     private static readonly string[] CanvasColors = ["#F3F0E7", "#E7BF68", "#DE8A8A", "#C9A3DA", "#8BB5DA", "#8BC6B1", "#A9BE83", "#93989F"];
 
@@ -46,7 +46,7 @@ public partial class DashboardWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         var status = Text("", 11, AssistantSecondary);
         status.TextWrapping = TextWrapping.Wrap;
-        var undo = new LinkedList<DeskCanvas>();
+        var selection = new HashSet<Guid>();
         var images = new Dictionary<string, BitmapSource?>(StringComparer.Ordinal);
         var items = new Dictionary<Guid, Border>();
         var links = new List<(DeskBoardItem Item, Path Line, Path Hit, Polygon End, Polygon Start)>();
@@ -61,6 +61,10 @@ public partial class DashboardWindow
         Polyline? ink = null;
         Point? panStart = null;
         Point originalPan = default;
+        Rectangle? marquee = null;
+        Point marqueeStart = default;
+        var minimap = new Canvas { Width = 150, Height = 90, Background = assistantInset, ClipToBounds = true };
+        Rect mapBounds = Rect.Empty;
 
         // A dot grid that pans and zooms with the board, the way whiteboard apps show where the paper is.
         var dots = new DrawingBrush(new GeometryDrawing(Brush("#2EFFFFFF"), null, new EllipseGeometry(new Point(1, 1), 1, 1)))
@@ -141,12 +145,31 @@ public partial class DashboardWindow
 
         var editRow = new StackPanel { Orientation = Orientation.Horizontal };
         editRow.Children.Add(ChipIcon(0xE7A7, "Undo (Ctrl+Z)", Undo));
+        editRow.Children.Add(ChipIcon(0xE7A6, "Redo (Ctrl+Y)", Redo));
         editRow.Children.Add(ChipIcon(0xE77F, "Paste a picture, text or table cells (Ctrl+V)", () => Run(Paste)));
         editRow.Children.Add(ChipIcon(0xE713, "Canvas name and settings", () => Select(null)));
+        editRow.Children.Add(ChipIcon(0xE74E, "Export and recover canvas", () => ShowCanvasFiles(desk, boardId)));
+        editRow.Children.Add(ChipIcon(0xEAB7, "Create agent task from selection", () => ShowCanvasTask(desk, boardId, selection.ToArray())));
         var editCard = Floating(editRow, HorizontalAlignment.Right, VerticalAlignment.Top);
         editCard.Margin = new Thickness(0, 12, 12, 0);
         viewport.Children.Add(editCard);
-        var overlays = new FrameworkElement[] { railCard, zoomCard, editCard };
+        var mapCard = Floating(minimap, HorizontalAlignment.Left, VerticalAlignment.Bottom);
+        mapCard.Margin = new Thickness(76, 0, 0, 12);
+        viewport.Children.Add(mapCard);
+        var overlays = new FrameworkElement[] { railCard, zoomCard, editCard, mapCard };
+        minimap.MouseLeftButtonDown += (_, args) =>
+        {
+            if (mapBounds.IsEmpty)
+                return;
+            var point = args.GetPosition(minimap);
+            var factor = Math.Min(150 / mapBounds.Width, 90 / mapBounds.Height);
+            var target = new Point(mapBounds.Left + point.X / factor, mapBounds.Top + point.Y / factor);
+            pan.X = viewport.ActualWidth / 2 - target.X * scale.ScaleX;
+            pan.Y = viewport.ActualHeight / 2 - target.Y * scale.ScaleY;
+            args.Handled = true;
+        };
+        scale.Changed += (_, _) => DrawMinimap();
+        pan.Changed += (_, _) => DrawMinimap();
 
         DockPanel.SetDock(side, Dock.Right);
         layout.Children.Add(side);
@@ -206,9 +229,21 @@ public partial class DashboardWindow
         };
         viewport.PreviewMouseLeftButtonDown += (_, args) =>
         {
-            if (!drawingInk || OnOverlay(args.OriginalSource))
+            if (OnOverlay(args.OriginalSource))
                 return;
             var point = args.GetPosition(drawing);
+            if (!drawingInk)
+            {
+                if (!ReferenceEquals(args.OriginalSource, drawing) && !ReferenceEquals(args.OriginalSource, viewport))
+                    return;
+                marqueeStart = point;
+                marquee = new Rectangle { Stroke = AccentFill, Fill = new SolidColorBrush(Color.FromArgb(25, 220, 185, 100)),
+                    StrokeThickness = 1 / scale.ScaleX, IsHitTestVisible = false };
+                drawing.Children.Add(marquee);
+                viewport.CaptureMouse();
+                args.Handled = true;
+                return;
+            }
             ink = new Polyline { Stroke = AssistantInk, StrokeThickness = 3, IsHitTestVisible = false, Points = new PointCollection([point]) };
             drawing.Children.Add(ink);
             viewport.CaptureMouse();
@@ -222,6 +257,14 @@ public partial class DashboardWindow
                 pan.X = originalPan.X + delta.X;
                 pan.Y = originalPan.Y + delta.Y;
             }
+            else if (marquee != null)
+            {
+                var bounds = new Rect(marqueeStart, args.GetPosition(drawing));
+                Canvas.SetLeft(marquee, bounds.Left);
+                Canvas.SetTop(marquee, bounds.Top);
+                marquee.Width = bounds.Width;
+                marquee.Height = bounds.Height;
+            }
             else if (ink is { } line && line.Points.Count < 3600)
             {
                 var point = args.GetPosition(drawing);
@@ -231,6 +274,23 @@ public partial class DashboardWindow
         };
         viewport.PreviewMouseLeftButtonUp += (_, args) =>
         {
+            if (marquee is { } box)
+            {
+                var bounds = new Rect(marqueeStart, args.GetPosition(drawing));
+                drawing.Children.Remove(box);
+                marquee = null;
+                viewport.ReleaseMouseCapture();
+                if (!Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+                    selection.Clear();
+                selection.UnionWith(board.Items.Where(item => item.From == null &&
+                    bounds.IntersectsWith(DockCanvasEditing.Bounds(item))).Select(item => item.Id));
+                selection.UnionWith(DockCanvasEditing.Selection(board, selection));
+                selected = selection.Count == 0 ? null : selection.First();
+                Draw();
+                Inspect();
+                args.Handled = true;
+                return;
+            }
             if (ink is not { } line)
                 return;
             var points = line.Points.ToArray();
@@ -253,6 +313,11 @@ public partial class DashboardWindow
             if (!ReferenceEquals(args.OriginalSource, viewport))
                 return;
             panStart = null;
+            if (marquee != null)
+            {
+                drawing.Children.Remove(marquee);
+                marquee = null;
+            }
             if (ink is { } old)
             {
                 ink = null;
@@ -267,8 +332,21 @@ public partial class DashboardWindow
                 Run(Paste);
             else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.Z)
                 Undo();
-            else if (args.Key == Key.Delete && selected is { } id)
-                Run(() => Commit(current => DockCanvas.Remove(current, id), null));
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.Y ||
+                Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && args.Key == Key.Z)
+                Redo();
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.A)
+            {
+                selection.UnionWith(board.Items.Select(item => item.Id));
+                selected = selection.Count == 0 ? null : selection.First();
+                Draw(); Inspect();
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.D)
+                DuplicateSelection();
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.G)
+                Run(() => Commit(current => DockCanvasEditing.Group(current, selection), selected));
+            else if (args.Key == Key.Delete && selection.Count > 0)
+                Run(() => Commit(current => DockCanvasEditing.Delete(current, selection), null));
             else if (args.Key == Key.Escape && (connectFrom != null || drawingInk))
             {
                 connectFrom = null;
@@ -308,6 +386,9 @@ public partial class DashboardWindow
                     Width = 260d * picture.PixelWidth / Math.Max(picture.PixelHeight, picture.PixelWidth) };
             for (var index = 0; index < 32 && board.Items.Any(other => Math.Abs(item.X - other.X) < 22 && Math.Abs(item.Y - other.Y) < 22); index++)
                 item = item with { X = item.X + 27, Y = item.Y + 27 };
+            if (kind != DeskItemKind.Frame)
+                item = item with { Frame = board.Items.LastOrDefault(frame => frame.Kind == DeskItemKind.Frame && !frame.Locked &&
+                    DockCanvasEditing.Bounds(frame).Contains(DockCanvasGeometry.Center(item)))?.Id };
             Commit(current => current with { Items = [.. current.Items, item] }, item.Id);
         }
 
@@ -320,10 +401,17 @@ public partial class DashboardWindow
                 pan.X = pan.Y = 28;
                 return;
             }
-            var left = visible.Min(item => item.X);
-            var top = visible.Min(item => item.Y);
-            var width = visible.Max(item => item.X + item.Width) - left;
-            var height = visible.Max(item => item.Y + item.Height) - top;
+            FitBounds(DockCanvasEditing.Bounds(visible));
+        }
+
+        void FitBounds(Rect bounds)
+        {
+            if (bounds.IsEmpty)
+                return;
+            var left = bounds.Left;
+            var top = bounds.Top;
+            var width = Math.Max(1, bounds.Width);
+            var height = Math.Max(1, bounds.Height);
             // Leave room for the tool rail on the left and the floating controls top and bottom.
             const double railRoom = 72, edge = 24, bars = 56;
             var roomWidth = viewport.ActualWidth - railRoom - edge;
@@ -344,32 +432,51 @@ public partial class DashboardWindow
 
         void Commit(Func<DeskCanvas, DeskCanvas> edit, Guid? focus)
         {
-            var before = board;
             var after = board;
-            DockDeskspaces.ChangeCanvas(desk, boardId, saved => { before = saved; return after = edit(saved); });
-            undo.AddFirst(before);
-            if (undo.Count > 24)
-                undo.RemoveLast();
-            board = after;
-            Select(focus);
+            DockDeskspaces.ChangeCanvas(desk, boardId, saved => after = edit(saved));
+            board = DockDeskspaces.FindCanvas(desk, boardId)!;
+            selection.RemoveWhere(id => !board.Items.Any(item => item.Id == id));
+            if (focus is { } id && !selection.Contains(id))
+                Select(focus);
+            else
+            {
+                selected = focus ?? (selection.Count == 0 ? null : selection.First());
+                Draw(); Inspect();
+            }
         }
 
         void Undo()
         {
-            if (undo.First?.Value is not { } previous)
-                return;
             Run(() =>
             {
-                DockDeskspaces.ChangeCanvas(desk, boardId, _ => previous);
-                undo.RemoveFirst();
-                board = previous;
-                Select(selected);
+                board = DockDeskspaces.StepCanvasHistory(desk, boardId, false);
+                Select(null);
             });
         }
+
+        void Redo() => Run(() => { board = DockDeskspaces.StepCanvasHistory(desk, boardId, true); Select(null); });
+
+        void DuplicateSelection() => Run(() =>
+        {
+            Guid[] next = [];
+            Commit(current =>
+            {
+                var copy = DockCanvasEditing.Duplicate(current, selection);
+                next = copy.Selected;
+                return copy.Board;
+            }, null);
+            selection.UnionWith(next);
+            selection.IntersectWith(next);
+            selected = next.Length == 0 ? null : next[0];
+            Draw(); Inspect();
+        });
 
         void Select(Guid? id)
         {
             selected = id;
+            selection.Clear();
+            if (id is { } chosen)
+                selection.UnionWith(DockCanvasEditing.Selection(board, [chosen]));
             Draw();
             Inspect();
         }
@@ -393,6 +500,15 @@ public partial class DashboardWindow
                 var arrow = DockCanvas.Create(DeskItemKind.Arrow, 0, 0) with { From = from, To = id };
                 Run(() => Commit(current => current with { Items = [.. current.Items, arrow] }, arrow.Id));
             }
+            else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+            {
+                var members = DockCanvasEditing.Selection(board, [id]);
+                if (selection.Contains(id)) selection.ExceptWith(members); else selection.UnionWith(members);
+                selected = selection.Count == 0 ? null : selection.First();
+                Draw(); Inspect();
+            }
+            else if (selection.Contains(id) && selection.Count > 1)
+            { selected = id; Draw(); Inspect(); }
             else
                 Select(id);
         }
@@ -403,7 +519,7 @@ public partial class DashboardWindow
             items.Clear();
             links.Clear();
             adornments.Clear();
-            foreach (var item in board.Items.Where(entry => entry.From == null))
+            foreach (var item in board.Items.Where(entry => entry.From == null).OrderBy(entry => entry.Kind != DeskItemKind.Frame))
                 AddVisual(item);
             // Connectors sit above the items they join, so an arrowhead is never hidden under a shape.
             foreach (var item in board.Items.Where(entry => entry.From != null))
@@ -425,6 +541,33 @@ public partial class DashboardWindow
             }
             PositionLinks();
             Adorn();
+            DrawMinimap();
+        }
+
+        void DrawMinimap()
+        {
+            minimap.Children.Clear();
+            mapBounds = DockCanvasEditing.Bounds(board.Items);
+            if (mapBounds.IsEmpty)
+                return;
+            mapBounds.Inflate(40, 40);
+            var factor = Math.Min(150 / mapBounds.Width, 90 / mapBounds.Height);
+            foreach (var entry in board.Items.Where(entry => entry.From == null))
+            {
+                var bounds = DockCanvasEditing.Bounds(entry);
+                var block = new Rectangle { Width = Math.Max(2, bounds.Width * factor), Height = Math.Max(2, bounds.Height * factor),
+                    Fill = entry.Kind == DeskItemKind.Frame ? Brushes.Transparent : CanvasBrush(entry.Color, AssistantSecondary),
+                    Stroke = selection.Contains(entry.Id) ? AccentFill : AssistantRule, StrokeThickness = 1, IsHitTestVisible = false };
+                Canvas.SetLeft(block, (bounds.Left - mapBounds.Left) * factor);
+                Canvas.SetTop(block, (bounds.Top - mapBounds.Top) * factor);
+                minimap.Children.Add(block);
+            }
+            var view = new Rectangle { Width = Math.Max(1, viewport.ActualWidth / scale.ScaleX * factor),
+                Height = Math.Max(1, viewport.ActualHeight / scale.ScaleY * factor), Stroke = AssistantInk,
+                StrokeThickness = 1, IsHitTestVisible = false };
+            Canvas.SetLeft(view, (-pan.X / scale.ScaleX - mapBounds.Left) * factor);
+            Canvas.SetTop(view, (-pan.Y / scale.ScaleY - mapBounds.Top) * factor);
+            minimap.Children.Add(view);
         }
 
         // The item as it stands on screen right now, which differs from the saved one while it is being dragged.
@@ -487,7 +630,7 @@ public partial class DashboardWindow
         void AddVisual(DeskBoardItem item)
         {
             var shape = new Border { Width = item.Width, Height = item.Height, Background = Brushes.Transparent,
-                BorderThickness = new Thickness(1), BorderBrush = item.Id == selected ? AccentFill : Brushes.Transparent,
+                BorderThickness = new Thickness(1), BorderBrush = selection.Contains(item.Id) ? AccentFill : Brushes.Transparent,
                 Cursor = Cursors.SizeAll, ClipToBounds = true, Focusable = true,
                 RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform(item.Rotation) };
             AutomationProperties.SetName(shape, CanvasTitle(item.Kind));
@@ -501,12 +644,20 @@ public partial class DashboardWindow
             items[item.Id] = shape;
             drawing.Children.Add(shape);
             Point? drag = null;
+            Guid[] moving = [];
             shape.MouseLeftButtonDown += (_, args) =>
             {
-                if (connectFrom != null)
+                if (connectFrom != null || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || DockCanvasEditing.IsLocked(board, item))
                     Choose(item.Id);
                 else
                 {
+                    if (!selection.Contains(item.Id))
+                    {
+                        selection.Clear();
+                        selection.UnionWith(DockCanvasEditing.Selection(board, [item.Id]));
+                    }
+                    moving = DockCanvasEditing.Selection(board, selection).Where(id =>
+                        !DockCanvasEditing.IsLocked(board, board.Items.First(entry => entry.Id == id))).ToArray();
                     shape.Focus();
                     drag = args.GetPosition(drawing);
                     shape.CaptureMouse();
@@ -518,8 +669,12 @@ public partial class DashboardWindow
                 if (drag is not { } from)
                     return;
                 var delta = args.GetPosition(drawing) - from;
-                Canvas.SetLeft(shape, item.X + delta.X);
-                Canvas.SetTop(shape, item.Y + delta.Y);
+                foreach (var entry in board.Items.Where(entry => moving.Contains(entry.Id)))
+                    if (items.TryGetValue(entry.Id, out var visual))
+                    {
+                        Canvas.SetLeft(visual, entry.X + delta.X);
+                        Canvas.SetTop(visual, entry.Y + delta.Y);
+                    }
                 HideAdornments();
                 PositionLinks();
             };
@@ -532,12 +687,12 @@ public partial class DashboardWindow
                 var x = Canvas.GetLeft(shape);
                 var y = Canvas.GetTop(shape);
                 if (Math.Abs(x - item.X) + Math.Abs(y - item.Y) > 3)
-                    Run(() => Update(item.Id, entry => entry with { X = x, Y = y }));
+                    Run(() => Commit(current => DockCanvasEditing.Move(current, moving, x - item.X, y - item.Y), item.Id));
                 else
                     Choose(item.Id);
                 args.Handled = true;
             };
-            if (item.Id == selected)
+            if (item.Id == selected && selection.Count == 1 && !DockCanvasEditing.IsLocked(board, item))
             {
                 var handle = new Thumb { Width = 13, Height = 13, Cursor = Cursors.SizeNWSE,
                     HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
@@ -566,7 +721,7 @@ public partial class DashboardWindow
         // ends of a connector. Dragging from a connection point onto another item clips an arrow between them.
         void Adorn()
         {
-            if (Live(selected) is not { } item)
+            if (selection.Count != 1 || Live(selected) is not { } item || DockCanvasEditing.IsLocked(board, item))
                 return;
             if (item.From != null)
             {
@@ -741,6 +896,31 @@ public partial class DashboardWindow
         void Inspect()
         {
             sidebar.Children.Clear();
+            if (selection.Count > 0)
+            {
+                var commands = new WrapPanel();
+                commands.Children.Add(QuietButton("Duplicate selection", DuplicateSelection));
+                commands.Children.Add(QuietButton("Fit selection", () => FitBounds(DockCanvasEditing.Bounds(board.Items.Where(item => selection.Contains(item.Id))))));
+                commands.Children.Add(QuietButton("Group", () => Run(() => Commit(current => DockCanvasEditing.Group(current, selection), selected))));
+                commands.Children.Add(QuietButton("Ungroup", () => Run(() => Commit(current => DockCanvasEditing.Group(current, selection, true), selected))));
+                commands.Children.Add(QuietButton("Lock", () => Run(() => Commit(current => DockCanvasEditing.Lock(current, selection, true), selected))));
+                commands.Children.Add(QuietButton("Unlock", () => Run(() => Commit(current => DockCanvasEditing.Lock(current, selection, false), selected))));
+                commands.Children.Add(QuietButton("Frame selection", () => Run(() => Commit(current => DockCanvasEditing.FrameSelection(current, selection, "Section"), null))));
+                commands.Children.Add(QuietButton("Agent task", () => ShowCanvasTask(desk, boardId, selection.ToArray())));
+                sidebar.Children.Add(commands);
+                if (selection.Count > 1 && board.Items.FirstOrDefault(entry => entry.Id == selected)?.Kind != DeskItemKind.Frame)
+                {
+                    sidebar.Children.Add(SectionTitle($"{selection.Count} selected"));
+                    var align = new ComboBox { ItemsSource = Enum.GetValues<CanvasAlignment>(), SelectedIndex = 0 };
+                    AutomationProperties.SetName(align, "Selection alignment");
+                    sidebar.Children.Add(align);
+                    sidebar.Children.Add(ActionButton("Align selection", () => Run(() => Commit(current =>
+                        DockCanvasEditing.Align(current, selection, (CanvasAlignment)align.SelectedItem), selected))));
+                    sidebar.Children.Add(QuietButton("Remove selection", () => Run(() => Commit(current => DockCanvasEditing.Delete(current, selection), null))));
+                    sidebar.Children.Add(status);
+                    return;
+                }
+            }
             if (board.Items.FirstOrDefault(item => item.Id == selected) is not { } item)
             {
                 var name = Field("Project canvas name", 100);
@@ -750,6 +930,8 @@ public partial class DashboardWindow
                 hint.Margin = new Thickness(0, 0, 0, 14);
                 sidebar.Children.Add(hint);
                 sidebar.Children.Add(Labeled("Name", name));
+                foreach (var section in board.Items.Where(entry => entry.Kind == DeskItemKind.Frame))
+                    sidebar.Children.Add(QuietButton("Go to " + section.Text, () => { Select(section.Id); FitBounds(DockCanvasEditing.Bounds(section)); }));
                 sidebar.Children.Add(QuietButton("Save canvas name", () => Run(() =>
                 {
                     Commit(current => current with { Name = DockDeskspaces.Label(name.Text) }, null);
@@ -780,6 +962,13 @@ public partial class DashboardWindow
                         deleteArmed = false;
                         Inspect();
                     }));
+                sidebar.Children.Add(status);
+                return;
+            }
+
+            if (DockCanvasEditing.IsLocked(board, item))
+            {
+                sidebar.Children.Add(Text("Locked", 13, AssistantSecondary));
                 sidebar.Children.Add(status);
                 return;
             }
@@ -906,15 +1095,11 @@ public partial class DashboardWindow
             var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
             if (item.From == null)
             {
-                actions.Children.Add(Gap(QuietButton("Duplicate", () => Run(() =>
-                {
-                    var copy = item with { Id = Guid.NewGuid(), X = item.X + 24, Y = item.Y + 24 };
-                    Commit(current => current with { Items = [.. current.Items, copy] }, copy.Id);
-                }))));
+                actions.Children.Add(Gap(QuietButton("Duplicate", DuplicateSelection)));
                 actions.Children.Add(Gap(QuietButton("Bring to front", () => Run(() => Commit(current => current with
                     { Items = [.. current.Items.Where(entry => entry.Id != item.Id), current.Items.First(entry => entry.Id == item.Id)] }, item.Id)))));
             }
-            var removeItem = QuietButton("Remove", () => Run(() => Commit(current => DockCanvas.Remove(current, item.Id), null)));
+            var removeItem = QuietButton("Remove", () => Run(() => Commit(current => DockCanvasEditing.Delete(current, [item.Id]), null)));
             removeItem.Foreground = bad;
             actions.Children.Add(removeItem);
             sidebar.Children.Add(actions);
@@ -982,7 +1167,8 @@ public partial class DashboardWindow
         }
 
         void Update(Guid id, Func<DeskBoardItem, DeskBoardItem> edit) =>
-            Commit(current => current with { Items = current.Items.Select(item => item.Id == id ? edit(item) : item).ToArray() }, id);
+            Commit(current => current with { Items = current.Items.Select(item => item.Id == id && !DockCanvasEditing.IsLocked(current, item)
+                ? edit(item) : item).ToArray() }, id);
     }
 
     // A small rounded card that floats over the board, for the tool rail and the zoom and edit controls.

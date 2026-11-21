@@ -201,12 +201,13 @@ public partial class DashboardWindow
         return row;
     }
 
-    private void ShowDeskNote(Guid desk, Guid id)
+    private void ShowDeskNote(Guid? desk, Guid id)
     {
         if (DockNotes.Load().FirstOrDefault(item => item.Id == id) is not { } note)
             return;
         var (window, content, _) = CreateDockPanel("Deskspace sticky", "", 480, 0xE70B, amber,
-            backAction: () => ShowDeskspaces(desk), backLabel: "Back to deskspace");
+            backAction: () => { if (desk == null) ShowProjects(); else ShowDeskspaces(desk); },
+            backLabel: desk == null ? "Back to project" : "Back to deskspace");
         var text = Field("Sticky note text", DockNotes.TextLimit);
         text.AcceptsReturn = true;
         text.TextWrapping = TextWrapping.Wrap;
@@ -228,10 +229,10 @@ public partial class DashboardWindow
         window.Show();
     }
 
-    private void ShowDeskPeople(Guid desk, Guid? network = null, Guid? selected = null)
+    private void ShowDeskPeople(Guid? desk, Guid? network = null, Guid? selected = null)
     {
         var (window, content, _) = CreateDockPanel("People directory", "", 540, 0xE716, accent,
-            backAction: () => { if (network is { } map) ShowPeopleNetwork(desk, map); else ShowDeskspaces(desk); },
+            backAction: () => { if (network is { } map && desk is { } parent) ShowPeopleNetwork(parent, map); else if (desk == null) ShowProjects(); else ShowDeskspaces(desk); },
             backLabel: network == null ? "Back to deskspace" : "Back to network", height: 560);
         var people = new ComboBox { DisplayMemberPath = nameof(DeskPerson.Name), IsTextSearchEnabled = true };
         AutomationProperties.SetName(people, "People in your directory");

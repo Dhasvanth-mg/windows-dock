@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Http;
@@ -7,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Threading.Channels;
 using static WindowsDock.AgentSessions;
 
 namespace WindowsDock;
@@ -27,7 +29,15 @@ internal sealed class CodingControlServer : IDisposable
     private readonly Process? process;
     private readonly Task? stderr;
     private readonly byte[] buffer = new byte[8192];
+    private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonElement>> pending = new();
+    private readonly SemaphoreSlim sending = new(1, 1);
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly Channel<JsonElement> notifications = Channel.CreateBounded<JsonElement>(new BoundedChannelOptions(16)
+        { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true });
+    private Task? reader;
     private int nextId;
+    internal event Action<JsonElement>? Notification;
+    internal event Action? Disconnected;
 
     private CodingControlServer(ClientWebSocket socket) => this.socket = socket;
 
@@ -95,32 +105,64 @@ internal sealed class CodingControlServer : IDisposable
     internal async Task<JsonElement> CallAsync(string method, object? parameters, CancellationToken token,
         Action<JsonElement>? observe = null)
     {
-        var id = ++nextId;
-        await SendAsync(new { method, id, @params = parameters }, token).ConfigureAwait(false);
-        while (true)
+        var id = Interlocked.Increment(ref nextId);
+        var completion = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        pending[id] = completion;
+        reader ??= ReadLoopAsync();
+        if (observe != null)
+            Notification += observe;
+        try
         {
-            using var message = await ReceiveAsync(token).ConfigureAwait(false);
-            var value = message.RootElement;
-            if (String(value, "method") != null)
-            {
-                observe?.Invoke(value);
-                await RejectCopyRequestAsync(value, token).ConfigureAwait(false);
-                continue;
-            }
-            if (Count(value, "id") != id)
-                continue;
+            await SendAsync(new { method, id, @params = parameters }, token).ConfigureAwait(false);
+            var value = await completion.Task.WaitAsync(token).ConfigureAwait(false);
             var error = Property(value, "error");
             if (error.ValueKind == JsonValueKind.Object)
                 throw RequestError(method, error);
             return Property(value, "result").Clone();
         }
+        finally
+        {
+            pending.TryRemove(id, out _);
+            if (observe != null)
+                Notification -= observe;
+        }
     }
 
     internal async Task ObserveAsync(Action<JsonElement> observe, CancellationToken token)
     {
-        using var message = await ReceiveAsync(token).ConfigureAwait(false);
-        observe(message.RootElement);
-        await RejectCopyRequestAsync(message.RootElement, token).ConfigureAwait(false);
+        try { observe(await notifications.Reader.ReadAsync(token).ConfigureAwait(false)); }
+        catch (ChannelClosedException) { throw new CodingControlException("The Codex connection closed. Refresh before sending again."); }
+    }
+
+    private async Task ReadLoopAsync()
+    {
+        try
+        {
+            while (!lifetime.IsCancellationRequested)
+            {
+                using var message = await ReceiveAsync(lifetime.Token).ConfigureAwait(false);
+                var value = message.RootElement;
+                if (String(value, "method") != null)
+                {
+                    var copy = value.Clone();
+                    notifications.Writer.TryWrite(copy);
+                    Notification?.Invoke(copy);
+                    await RejectCopyRequestAsync(value, lifetime.Token).ConfigureAwait(false);
+                }
+                else if (Count(value, "id") is { } id && pending.TryRemove((int)id, out var completion))
+                    completion.TrySetResult(value.Clone());
+            }
+        }
+        catch (Exception error) when (error is CodingControlException or OperationCanceledException or ObjectDisposedException)
+        {
+            foreach (var completion in pending.Values)
+                completion.TrySetException(new CodingControlException("The Codex connection closed. Refresh before sending again."));
+        }
+        finally
+        {
+            notifications.Writer.TryComplete();
+            Disconnected?.Invoke();
+        }
     }
 
     private async ValueTask RejectCopyRequestAsync(JsonElement value, CancellationToken token)
@@ -132,6 +174,7 @@ internal sealed class CodingControlServer : IDisposable
 
     private async ValueTask SendAsync(object value, CancellationToken token)
     {
+        await sending.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (socket != null)
@@ -144,6 +187,7 @@ internal sealed class CodingControlServer : IDisposable
         }
         catch (Exception error) when (error is IOException or WebSocketException)
         { throw new CodingControlException("The Codex connection closed. Check the chat before sending again."); }
+        finally { sending.Release(); }
     }
 
     private async Task<JsonDocument> ReceiveAsync(CancellationToken token)
@@ -192,6 +236,7 @@ internal sealed class CodingControlServer : IDisposable
 
     public void Dispose()
     {
+        lifetime.Cancel();
         socket?.Dispose();
         if (process == null)
             return;

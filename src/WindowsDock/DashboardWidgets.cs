@@ -260,6 +260,7 @@ public partial class DashboardWindow
             case "file-search": BuildFileSearch(window, content, cancellation); break;
             case "deskspace": content.Children.Add(ActionButton("Open Deskspace", ShowDeskspaces)); break;
             case "canvases": content.Children.Add(ActionButton("Open Project canvases", ShowProjectCanvases)); break;
+            case "projects": content.Children.Add(ActionButton("Open Projects", ShowProjects)); break;
             case "assistant":
                 var grid = Columns(1, 1);
                 for (var index = 0; index < AssistantPersonas.All.Length; index++)
@@ -316,7 +317,8 @@ public partial class DashboardWindow
         new("Voice memos", "Record, play, and transcribe", "microphone audio speech dictation recording", 0xE720, accent, ShowVoiceMemos, "voice"),
         new("File library", "Upload and search documents and images", "files search uploads index documents image ocr", 0xE721, accent, ShowFileSearch, "file-search"),
         new("Deskspace", "Windows, notes, voice memos, and mind maps", "projects workspace people thoughts graph network", 0xE8B7, accent, ShowDeskspaces, "deskspace"),
-        new("Project canvases", "Sketch ideas on a whiteboard", "miro canvas whiteboard mind map drawing board sketch", 0xE7C3, accent, ShowProjectCanvases, "canvases")
+        new("Project canvases", "Sketch ideas on a whiteboard", "miro canvas whiteboard mind map drawing board sketch", 0xE7C3, accent, ShowProjectCanvases, "canvases"),
+        new("Projects", "Boards, repositories, people, and notes", "project home links workspace reminders voice", 0xE8B7, accent, ShowProjects, "projects")
     ];
 
     private Button WidgetTile(WidgetAction widget, bool showArrow = true)

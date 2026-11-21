@@ -36,6 +36,7 @@ public partial class DashboardWindow
             }
         };
         content.Children.Add(form);
+        content.Children.Add(QuietButton("Import board backup", () => Run(() => ImportCanvasBackup(window))));
         var start = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 4) };
         var startLabel = Text("Start from", 12, AssistantSecondary);
         startLabel.VerticalAlignment = VerticalAlignment.Center;

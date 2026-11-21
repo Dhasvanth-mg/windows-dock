@@ -28,6 +28,7 @@ public partial class DashboardWindow
         var shortcuts = new WrapPanel { Margin = new Thickness(0, 0, 0, 10), Children =
         {
             AccentButton("Deskspace", 0xE8B7, AccentFill, ShowDeskspaces),
+            AccentButton("Projects", 0xE8B7, AccentFill, ShowProjects),
             AccentButton("Project canvases", 0xE7C3, AccentFill, ShowProjectCanvases)
         } };
         DockPanel.SetDock(shortcuts, Dock.Top);

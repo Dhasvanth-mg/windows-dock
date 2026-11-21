@@ -61,6 +61,9 @@ public partial class DashboardWindow
         text.Margin = new Thickness(9, 7, 9, 7);
         switch (item.Kind)
         {
+            case DeskItemKind.Frame:
+                text.VerticalAlignment = VerticalAlignment.Top;
+                return new Border { BorderBrush = color, BorderThickness = new Thickness(1.5), Background = Brushes.Transparent, Child = text };
             case DeskItemKind.Sticky:
                 text.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush
                     : color.Color.R * .299 + color.Color.G * .587 + color.Color.B * .114 > 145 ? Brushes.Black : Brushes.White;

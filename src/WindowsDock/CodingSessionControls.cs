@@ -42,6 +42,7 @@ internal sealed record CodingLiveState(string Status, string? ActiveTurn = null,
 {
     internal bool CanSend => Status == "idle" || ActiveTurn != null;
 }
+internal sealed record CodingModel(string Id, string Label, string[] Efforts, string? DefaultEffort);
 
 internal static class CodingSessionControls
 {
@@ -69,7 +70,7 @@ internal static class CodingSessionControls
         return await InspectAsync(server, threadId, token).ConfigureAwait(false);
     }
 
-    private static async Task<CodingLiveState> InspectAsync(CodingControlServer server, string threadId, CancellationToken token)
+    internal static async Task<CodingLiveState> InspectAsync(CodingControlServer server, string threadId, CancellationToken token)
     {
         var response = await server.CallAsync("thread/read", new { threadId, includeTurns = false }, token).ConfigureAwait(false);
         var thread = Property(response, "thread");
@@ -155,4 +156,20 @@ internal static class CodingSessionControls
 
     private static bool ValidModel(string model) => model.Length is > 0 and <= 128 &&
         model.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_' or '.' or '/' or ':' or '[' or ']');
+
+    internal static async Task<CodingModel[]> ReadModelsAsync(CodingControlServer server, CancellationToken token)
+    {
+        var response = await server.CallAsync("model/list", new { limit = 100, includeHidden = false }, token).ConfigureAwait(false);
+        var data = Property(response, "data");
+        if (data.ValueKind != JsonValueKind.Array)
+            return [];
+        return data.EnumerateArray().Where(model => String(model, "model") is { } id && ValidModel(id)).Select(model =>
+        {
+            var options = Property(model, "supportedReasoningEfforts");
+            var efforts = options.ValueKind == JsonValueKind.Array ? options.EnumerateArray()
+                .Select(option => String(option, "reasoningEffort")).OfType<string>().Distinct().ToArray() : [];
+            return new CodingModel(String(model, "model")!, String(model, "displayName") ?? String(model, "model")!,
+                efforts, String(model, "defaultReasoningEffort"));
+        }).ToArray();
+    }
 }

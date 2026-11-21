@@ -13,14 +13,16 @@ namespace WindowsDock;
 
 public partial class DashboardWindow
 {
-    private void ShowVoiceMemos()
+    private void ShowVoiceMemos() => ShowVoiceMemos(null);
+
+    private void ShowVoiceMemos(Guid? selected)
     {
         var (window, content, cancellation) = CreateDockPanel("Voice memos", "", 540, 0xE720, accent, widget: true);
-        BuildVoiceMemos(window, content, cancellation);
+        BuildVoiceMemos(window, content, cancellation, selected);
         window.Show();
     }
 
-    private void BuildVoiceMemos(Window window, StackPanel content, CancellationToken cancellation)
+    private void BuildVoiceMemos(Window window, StackPanel content, CancellationToken cancellation, Guid? selected = null)
     {
         var record = ActionButton("Record");
         var stop = ActionButton("Stop recording");
@@ -79,6 +81,8 @@ public partial class DashboardWindow
             player.Close();
         }));
         Render();
+        if (memos.FirstOrDefault(memo => memo.Id == selected) is { } chosen)
+            OpenMemo(chosen);
 
         void StartRecording()
         {

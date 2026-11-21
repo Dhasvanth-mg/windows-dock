@@ -98,13 +98,27 @@ internal static class DockDeskspaces
         return board;
     }
 
+    internal static DeskCanvas ImportCanvas(DeskCanvas board)
+    {
+        EditCanvases(null, boards => [.. boards, board]);
+        return board;
+    }
+
     internal static void ChangeCanvas(Guid? space, Guid id, Func<DeskCanvas, DeskCanvas> edit) =>
         EditCanvases(space, boards =>
         {
             if (!boards.Any(board => board.Id == id))
                 throw new IOException("This canvas is no longer in this location.");
-            return boards.Select(board => board.Id == id ? edit(board) : board).ToArray();
+            return boards.Select(board => board.Id == id ? DockCanvasHistory.Record(board, edit(board)) : board).ToArray();
         });
+
+    internal static DeskCanvas StepCanvasHistory(Guid? space, Guid id, bool redo)
+    {
+        DeskCanvas? result = null;
+        EditCanvases(space, boards => boards.Select(board => board.Id == id
+            ? result = redo ? DockCanvasHistory.Redo(board) : DockCanvasHistory.Undo(board) : board).ToArray());
+        return result ?? throw new IOException("This canvas is no longer in this location.");
+    }
 
     internal static void RemoveCanvas(Guid? space, Guid id) =>
         EditCanvases(space, boards => boards.Where(board => board.Id != id).ToArray());

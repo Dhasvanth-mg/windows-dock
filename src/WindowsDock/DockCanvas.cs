@@ -2,7 +2,7 @@ using System.Globalization;
 
 namespace WindowsDock;
 
-internal enum DeskItemKind { Sticky, Text, Rectangle, Ellipse, Diamond, Line, Arrow, Sticker, Image, Chart, Table, Ink }
+internal enum DeskItemKind { Sticky, Text, Rectangle, Ellipse, Diamond, Line, Arrow, Sticker, Image, Chart, Table, Ink, Frame }
 internal enum DeskStroke { Solid, Dashed, Dotted }
 internal enum DeskLineAngle { Rising, Falling, Horizontal, Vertical }
 // New values only ever go on the end: saved canvases store these as numbers.
@@ -14,8 +14,11 @@ internal sealed record DeskBoardItem(Guid Id, DeskItemKind Kind, double X, doubl
     string Text, string Color, DeskStroke Stroke = DeskStroke.Solid, string? Image = null, bool Reverse = false,
     DeskVertex[]? Vertices = null, Guid? From = null, Guid? To = null, DeskLineAngle Angle = DeskLineAngle.Rising,
     double Rotation = 0, string? Fill = null, string? BorderColor = null, double BorderWidth = 2, DeskRoute Route = DeskRoute.Straight,
-    DeskHeads Heads = DeskHeads.Default, DeskAnchor FromAnchor = DeskAnchor.Auto, DeskAnchor ToAnchor = DeskAnchor.Auto);
-internal sealed record DeskCanvas(Guid Id, string Name, DeskBoardItem[] Items);
+    DeskHeads Heads = DeskHeads.Default, DeskAnchor FromAnchor = DeskAnchor.Auto, DeskAnchor ToAnchor = DeskAnchor.Auto,
+    Guid? Group = null, Guid? Frame = null, bool Locked = false, string? Source = null);
+internal sealed record CanvasRevision(Guid Id, DateTimeOffset At, string Name, DeskBoardItem[] Items);
+internal sealed record DeskCanvas(Guid Id, string Name, DeskBoardItem[] Items,
+    CanvasRevision[]? Undo = null, CanvasRevision[]? Redo = null);
 
 internal static class DockCanvas
 {
@@ -31,6 +34,7 @@ internal static class DockCanvas
             DeskItemKind.Image => (250, 180, "", "#F3F0E7"),
             DeskItemKind.Chart => (305, 190, "Ideas,4\nDrafts,7\nDone,2", "#8BC6B1"),
             DeskItemKind.Table => (310, 140, "Task\tOwner\tStatus\nSketch\t\tOpen", "#85A9CF"),
+            DeskItemKind.Frame => (640, 420, "Section", "#93989F"),
             _ => (100, 100, "", "#F3F0E7")
         };
         return new(Guid.NewGuid(), kind, x, y, width, height, DockDeskspaces.Clip(text ?? content, 12_000), color, Image: image);

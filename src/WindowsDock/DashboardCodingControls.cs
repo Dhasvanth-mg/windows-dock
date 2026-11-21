@@ -18,7 +18,7 @@ public partial class DashboardWindow
     private sealed class CodingDraft
     {
         internal string Text = "", Model = "", Effort = "", Feedback = "";
-        internal string? CopyId, CopyReply;
+        internal string? CopyId, CopyReply, LiveReply;
         internal bool UseCopy;
         internal CancellationTokenSource? Request;
         internal Action? Changed;
@@ -98,6 +98,8 @@ public partial class DashboardWindow
             CodingLiveState? state = null;
             var checking = false;
             var lookedUpModels = false;
+            CodingModel[] availableModels = [];
+            CancellationTokenSource? watching = null;
             string? checkMessage = null;
             var audience = dock.Text("", 12, AssistantSecondary);
             audience.TextWrapping = TextWrapping.Wrap;
@@ -171,7 +173,12 @@ public partial class DashboardWindow
                     draft.Feedback = "";
                     Paint();
                     if (live)
+                    {
+                        StartWatching();
                         _ = RefreshLiveAsync();
+                    }
+                    else
+                        watching?.Cancel();
                 }, out _);
                 modeHost.Content = mode;
             }
@@ -193,10 +200,15 @@ public partial class DashboardWindow
                 }
             };
             draft.Changed += Paint;
-            viewToken.Register(() => draft.Changed -= Paint);
+            viewToken.Register(() => { draft.Changed -= Paint; watching?.Cancel(); });
+            model.DropDownClosed += (_, _) => UpdateEfforts();
+            model.LostKeyboardFocus += (_, _) => UpdateEfforts();
             Paint();
             if (live)
+            {
+                StartWatching();
                 _ = RefreshLiveAsync();
+            }
             if (draft.CopyId is { } id && draft.CopyReply == null)
                 _ = ReadCopyReplyAsync(id);
 
@@ -231,9 +243,47 @@ public partial class DashboardWindow
                 model.IsEnabled = effort.IsEnabled = !busy;
                 feedback.Text = draft.Feedback;
                 feedback.Visibility = draft.Feedback.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                if (response.Text != (draft.CopyReply ?? ""))
-                    response.Text = draft.CopyReply ?? "";
-                response.Visibility = live || response.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                var answer = live ? draft.LiveReply : draft.CopyReply;
+                if (response.Text != (answer ?? ""))
+                    response.Text = answer ?? "";
+                response.Visibility = response.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            }
+
+            void UpdateEfforts()
+            {
+                if (!live || availableModels.Length == 0)
+                    return;
+                var options = availableModels.FirstOrDefault(item => item.Id == (model.Text.Length == 0 ? selected.Model : model.Text));
+                var picked = draft.Effort;
+                efforts = new[] { "Current" }.Concat(options?.Efforts ?? []).ToArray();
+                effort.ItemsSource = efforts;
+                effort.SelectedIndex = Math.Max(0, Array.IndexOf(efforts, picked));
+            }
+
+            void StartWatching()
+            {
+                if (connection == null || viewToken.IsCancellationRequested)
+                    return;
+                watching?.Cancel();
+                watching?.Dispose();
+                watching = CancellationTokenSource.CreateLinkedTokenSource(viewToken);
+                _ = CodingLiveConnection.WatchAsync(connection, selected.Id, update => dock.Dispatcher.BeginInvoke(() =>
+                {
+                    if (viewToken.IsCancellationRequested || !live)
+                        return;
+                    state = update.Connected ? update.State : null;
+                    checkMessage = update.Progress;
+                    draft.LiveReply = update.Reply;
+                    if (!availableModels.Select(item => item.Id).SequenceEqual(update.Models.Select(item => item.Id)))
+                    {
+                        availableModels = update.Models;
+                        var typed = model.Text;
+                        model.ItemsSource = availableModels.Select(item => item.Id).ToArray();
+                        model.Text = typed;
+                        UpdateEfforts();
+                    }
+                    Paint();
+                }), watching.Token);
             }
 
             async Task RefreshLiveAsync()

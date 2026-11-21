@@ -1,5 +1,14 @@
 # Feature tracker
 
+## Build the seven coding, canvas, and project increments
+
+- Status: In progress.
+- Scope: Implement all seven increments selected from the previous response. Add canvas multi-selection, grouping, alignment and redo, frames and locking with a minimap, export and version recovery, agent tasks linked to selected board content, progressive coding replies with reconnect handling and model-aware thinking choices, resumable background jobs, and project pages linking existing dock resources.
+- Acceptance criteria: Existing boards and jobs remain readable. Selection operations and undo preserve connectors. Frames move their contents and locked items resist edits. Exports and editable backups include images, and recovery can restore a saved version. Agent task briefs and results refer back to their source board. Shared coding sessions stream events, recover state after reconnecting, and use available model capabilities. Interrupted jobs retain checkpoints and resume through their existing workspace or conversation. Project links open original resources and removing a link preserves its target. Verify normal Windows UI entry points, run relevant regression checks, build and install the completed release, and commit milestones under the configured owner identity.
+- Built: Added selection, group editing, alignment, frames, locking, a minimap, persistent history, PNG/PDF and editable-board export, recoverable versions, board-linked agent tasks and results, project resource links, coding event streaming and reconnect handling, model capability discovery, and saved job checkpoints with coding-session continuation.
+- Verification so far: All 201 tests pass. New checks cover group connector remapping, locked frame contents, rotated alignment, persisted undo and recovery, image backups, invalid import isolation, project link isolation, retained job progress, streamed messages, and connection recovery. Windows workflow and export checks are in progress.
+- Remaining work: Finish Windows workflow checks, verify resumed coding execution, update the roadmap with its delivered status, build the release, and deploy it.
+
 ## Continue coding controls and standalone canvases after checking the running build
 
 - Status: Verified and deployed. Startup now launches the verified release.

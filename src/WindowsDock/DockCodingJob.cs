@@ -39,21 +39,23 @@ internal static class DockCodingJob
         new[] { "AWS_", "AZURE_", "GOOGLE_APPLICATION_CREDENTIALS" }
             .Any(start => name.StartsWith(start, StringComparison.OrdinalIgnoreCase));
 
-    internal static async Task<string> RunAsync(string workspace, string task, CancellationToken cancellation)
+    internal static async Task<string> RunAsync(string workspace, string task, CancellationToken cancellation,
+        string? resumeSession = null, Action<string, string, string?>? checkpoint = null, Guid? job = null)
     {
         if (!IsWorkspace(workspace))
             throw new ArgumentException("Choose the root folder of a local Git workspace.");
         var executable = CodingExecutable();
         if (executable == null)
-            return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation);
-        try { return await RunShellAsync(executable, workspace, task, cancellation); }
+            return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation, job, checkpoint);
+        try { return await RunShellAsync(executable, workspace, task, cancellation, resumeSession, checkpoint); }
         catch (InvalidOperationException error) when (error.Message.StartsWith("Workspace shell unavailable:", StringComparison.Ordinal))
         {
-            return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation);
+            return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation, job, checkpoint);
         }
     }
 
-    private static async Task<string> RunShellAsync(string executable, string workspace, string task, CancellationToken cancellation)
+    private static async Task<string> RunShellAsync(string executable, string workspace, string task, CancellationToken cancellation,
+        string? resumeSession, Action<string, string, string?>? checkpoint)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -67,9 +69,17 @@ internal static class DockCodingJob
             "--disable", "apps", "--disable", "multi_agent", "--disable", "memories", "--disable", "unified_exec",
             "-c", "web_search=\"disabled\"", "-c", "sandbox_workspace_write.network_access=false",
             "-c", "windows.sandbox=\"unelevated\"",
-            "exec", "--sandbox", "workspace-write", "--json", "--ephemeral", "--ignore-user-config", "-"
+            "exec", "--sandbox", "workspace-write", "--json", "--ignore-user-config"
         })
             start.ArgumentList.Add(flag);
+        if (resumeSession != null)
+        {
+            if (!Guid.TryParseExact(resumeSession, "D", out _))
+                throw new ArgumentException("The saved coding session is invalid.");
+            start.ArgumentList.Add("resume");
+            start.ArgumentList.Add(resumeSession);
+        }
+        start.ArgumentList.Add("-");
         foreach (var variable in start.Environment.Keys.Where(IsSecretVariable).ToArray())
             start.Environment.Remove(variable);
         var powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0");
@@ -85,7 +95,7 @@ internal static class DockCodingJob
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Could not start the coding CLI.");
         try
         {
-            var output = ReadOutputAsync(process.StandardOutput, token);
+            var output = ReadOutputAsync(process.StandardOutput, token, checkpoint);
             var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, token);
             const string instruction = """
                 Work only inside the selected project. Follow the project's instructions. Make the requested change and verify it.
@@ -134,7 +144,8 @@ internal static class DockCodingJob
             !path.Contains("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) && File.Exists(path));
     }
 
-    private static async Task<(string? Reply, string? Failure, bool Complete, bool UsedShell)> ReadOutputAsync(StreamReader output, CancellationToken token)
+    private static async Task<(string? Reply, string? Failure, bool Complete, bool UsedShell)> ReadOutputAsync(StreamReader output, CancellationToken token,
+        Action<string, string, string?>? checkpoint = null)
     {
         string? last = null, failure = null;
         var complete = false;
@@ -147,21 +158,33 @@ internal static class DockCodingJob
                 var root = json.RootElement;
                 switch (AgentSessions.String(root, "type"))
                 {
+                    case "thread.started":
+                        var session = AgentSessions.String(root, "thread_id");
+                        if (Guid.TryParseExact(session, "D", out _))
+                            checkpoint?.Invoke("Coding session", "Session ready", session);
+                        break;
                     case "item.completed":
                         if (root.TryGetProperty("item", out var item))
                         {
                             var itemType = AgentSessions.String(item, "type");
                             if (itemType == "agent_message" && AgentSessions.String(item, "text") is { } text)
+                            {
                                 last = text[..Math.Min(text.Length, 48_000)];
+                                checkpoint?.Invoke("Agent response", last, null);
+                            }
                             else if (itemType == "command_execution")
                             {
                                 var exited = AgentSessions.Count(item, "exit_code");
                                 var failed = AgentSessions.String(item, "status") == "failed" || (exited.HasValue && exited != 0);
                                 failure = failed ? AgentSessions.String(item, "aggregated_output") ?? "The workspace command failed." : null;
                                 usedShell |= exited.HasValue && failure?.Contains("no package identity", StringComparison.OrdinalIgnoreCase) != true;
+                                checkpoint?.Invoke("Command completed", AgentSessions.String(item, "command") ?? "Workspace command", null);
                             }
                             else if (itemType == "file_change")
+                            {
                                 usedShell = true;
+                                checkpoint?.Invoke("Files changed", item.TryGetProperty("changes", out var changes) ? changes.GetRawText() : "Workspace edits saved", null);
+                            }
                         }
                         break;
                     case "turn.completed": complete = true; break;

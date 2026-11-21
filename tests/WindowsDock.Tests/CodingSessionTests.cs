@@ -90,6 +90,41 @@ public sealed class CodingSessionTests
     public void ConnectionSettingsRejectUnexpectedEndpoints(string address) =>
         Assert.Throws<ArgumentException>(() => CodingConnection.Parse(address, ""));
 
+    [Fact]
+    public async Task LiveConnectionStreamsSelectedChatAndUsesModelCapabilities()
+    {
+        await using var server = new LocalServer { EmitReplies = true };
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(server.Token);
+        var reply = new TaskCompletionSource<CodingLiveView>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var watch = CodingLiveConnection.WatchAsync(server.Connection, ThreadId, update =>
+        {
+            if (update.Reply == "hello") reply.TrySetResult(update);
+        }, work.Token);
+        var result = await reply.Task.WaitAsync(server.Token);
+        Assert.Equal(new[] { "low", "high" }, Assert.Single(result.Models).Efforts);
+        Assert.DoesNotContain("wrong chat", result.Reply);
+        work.Cancel();
+        await watch;
+    }
+
+    [Fact]
+    public async Task LiveConnectionRecoversAfterItsSocketCloses()
+    {
+        await using var server = new LocalServer { EmitReplies = true, DropFirstSubscription = true };
+        using var work = CancellationTokenSource.CreateLinkedTokenSource(server.Token);
+        var recovered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lost = false;
+        var watch = CodingLiveConnection.WatchAsync(server.Connection, ThreadId, update =>
+        {
+            if (!update.Connected) lost = true;
+            if (lost && update.Reply == "hello") recovered.TrySetResult(true);
+        }, work.Token);
+        await recovered.Task.WaitAsync(server.Token);
+        work.Cancel();
+        await watch;
+        Assert.True(lost);
+    }
+
     private sealed record Call(string Method, JsonElement Parameters);
 
     private sealed class LocalServer : IAsyncDisposable
@@ -98,6 +133,7 @@ public sealed class CodingSessionTests
         private readonly CancellationTokenSource lifetime = new(TimeSpan.FromSeconds(20));
         private readonly List<Task> connections = [];
         private readonly Task accept;
+        private int subscriptions;
         internal ConcurrentQueue<Call> Calls { get; } = new();
         internal CodingConnection Connection { get; }
         internal CancellationToken Token => lifetime.Token;
@@ -105,6 +141,8 @@ public sealed class CodingSessionTests
         internal string? ActiveTurn { get; init; }
         internal string ReportedThread { get; init; } = ThreadId;
         internal bool MissingTurnList { get; init; }
+        internal bool EmitReplies { get; init; }
+        internal bool DropFirstSubscription { get; init; }
 
         internal LocalServer()
         {
@@ -156,12 +194,34 @@ public sealed class CodingSessionTests
                         "initialize" => new { userAgent = "test" },
                         "thread/read" => new { thread = new { id = ReportedThread, status = new { type = Status, activeFlags = Array.Empty<string>() } } },
                         "thread/turns/list" => new { data = ActiveTurn == null ? Array.Empty<object>() : new object[] { new { id = ActiveTurn, status = "inProgress" } } },
+                        "model/list" => new { data = new[] { new { model = "test-model", displayName = "Test model", defaultReasoningEffort = "low",
+                            supportedReasoningEfforts = new[] { new { reasoningEffort = "low" }, new { reasoningEffort = "high" } } } } },
                         _ => new { }
                     };
                     var message = method == "thread/turns/list" && MissingTurnList
                         ? JsonSerializer.SerializeToUtf8Bytes(new { id, error = new { code = -32601, message = "Method not found" } })
                         : JsonSerializer.SerializeToUtf8Bytes(new { id, result });
                     await socket.SendAsync(message.AsMemory(), WebSocketMessageType.Text, true, Token);
+                    if (method == "thread/resume")
+                    {
+                        var subscription = Interlocked.Increment(ref subscriptions);
+                        if (DropFirstSubscription && subscription == 1)
+                        {
+                            socket.Abort();
+                            return;
+                        }
+                        if (EmitReplies)
+                        {
+                            foreach (var part in new[] { (Thread: "another-chat", Delta: "wrong chat"), (Thread: ThreadId, Delta: "hel"), (Thread: ThreadId, Delta: "lo") })
+                            {
+                                var notification = JsonSerializer.SerializeToUtf8Bytes(new { method = "item/agentMessage/delta",
+                                    @params = new { threadId = part.Thread, itemId = "message-1", delta = part.Delta } });
+                                var split = notification.Length / 2;
+                                await socket.SendAsync(notification.AsMemory(0, split), WebSocketMessageType.Text, false, Token);
+                                await socket.SendAsync(notification.AsMemory(split), WebSocketMessageType.Text, true, Token);
+                            }
+                        }
+                    }
                 }
             }
             catch (Exception error) when (error is WebSocketException or OperationCanceledException or ObjectDisposedException) { }

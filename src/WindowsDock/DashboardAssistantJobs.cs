@@ -136,17 +136,23 @@ public partial class DashboardWindow
     }
 
     private void QueueAssistantJob(DockHandoff handoff, string? workspace,
-        Func<string, IReadOnlyList<(bool User, string Text)>, CancellationToken, Task<string>>? send)
+        Func<string, IReadOnlyList<(bool User, string Text)>, CancellationToken, Task<string>>? send,
+        JobCanvas? canvas = null, JobProvider? provider = null, DockJob? resume = null)
     {
         if (runningJobs.Count >= JobCapacity)
             throw new InvalidOperationException("Two jobs are already running. Cancel one or wait for it to finish.");
         if (handoff.Role == "coding" && (workspace == null || !DockCodingJob.IsWorkspace(workspace)))
             throw new ArgumentException("Choose the root folder of a local Git workspace.");
-        if (handoff.Role != "coding" && send == null)
-            throw new InvalidOperationException("Connect a provider before starting this job.");
-        var job = new DockJob(Guid.NewGuid(), handoff.Role, handoff.Task, workspace, DateTimeOffset.Now,
-            DockJobStatus.Running, Environment.ProcessId, "");
-        DockJobs.Save(job);
+        provider ??= resume?.Provider;
+        provider ??= new JobProvider(AssistantSources[assistantConversations[assistantRole].SourceIndex].Provider,
+            assistantModels[assistantConversations[assistantRole].SourceIndex] ?? AssistantSources[assistantConversations[assistantRole].SourceIndex].Model);
+        send ??= provider.SendAsync;
+        var job = resume == null
+            ? new DockJob(Guid.NewGuid(), handoff.Role, handoff.Task, workspace, DateTimeOffset.Now,
+                DockJobStatus.Running, Environment.ProcessId, "", Provider: provider, Canvas: canvas)
+            : resume with { Status = DockJobStatus.Running, Worker = Environment.ProcessId, Started = DateTimeOffset.Now, Provider = provider };
+        job = DockJobs.Claim(job);
+        job = DockJobs.Checkpoint(job, "Prepared", resume == null ? "Task accepted" : "Resuming from the recorded progress");
         var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         runningJobs.Add(job.Id, request);
         updateJobsPanel?.Invoke();
@@ -156,25 +162,37 @@ public partial class DashboardWindow
         {
             try
             {
+                var brief = resume == null ? handoff.Task : handoff.Task + "\n\nContinue the unfinished work. Inspect the current state before repeating an action.\n" +
+                    string.Join("\n", (resume.Checkpoints ?? []).TakeLast(8).Select(step => step.Stage + ": " + step.Detail)) +
+                    (resume.Result.Length == 0 ? "" : "\nPrevious output:\n" + resume.Result);
                 var result = handoff.Role == "coding"
-                    ? new DockAssistantReply(await Task.Run(() => DockCodingJob.RunAsync(workspace!, handoff.Task, request.Token), request.Token), [])
-                    : await DockAssistantTurn.RunAsync(handoff.Role, handoff.Instructions, [(true, handoff.Task)],
-                        send!, _ => { }, request.Token);
+                    ? new DockAssistantReply(await Task.Run(() => DockCodingJob.RunAsync(workspace!, brief, request.Token, job.Session,
+                        (stage, detail, session) => job = DockJobs.Checkpoint(job, stage, detail, session), job.Id), request.Token), [])
+                    : await DockAssistantTurn.RunAsync(handoff.Role, handoff.Instructions, [(true, brief)],
+                        async (instructions, messages, token) =>
+                        {
+                            var answer = await send!(instructions, messages, token);
+                            job = DockJobs.Checkpoint(job, "Provider response", answer);
+                            return answer;
+                        }, progress => job = DockJobs.Checkpoint(job, "Context", progress), request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 if (string.IsNullOrWhiteSpace(result.Text))
                     throw new InvalidOperationException("The provider returned an empty result.");
                 job = job with { Status = DockJobStatus.Completed, Result = result.Text[..Math.Min(result.Text.Length, 48_000)], Proposal = result.Proposal };
+                job = DockJobs.Checkpoint(job, "Completed", "Result saved");
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested)
             {
-                job = job with { Status = DockJobStatus.Canceled, Result = "The job was canceled. A coding job may have left partial changes in its workspace." };
+                job = job with { Status = DockJobStatus.Canceled };
+                job = DockJobs.Checkpoint(job, "Canceled", "Progress retained for resumption");
             }
             catch (Exception error) when (DockActions.IsActionError(error) ||
                 error is TimeoutException or PlanException or CodingSummaryException or OperationCanceledException)
             {
                 DockLog.Write("job", "A " + handoff.Role + " job failed", error);
                 var message = error is OperationCanceledException ? "The provider timed out." : error.Message;
-                job = job with { Status = DockJobStatus.Failed, Result = message[..Math.Min(message.Length, 600)] };
+                job = job with { Status = DockJobStatus.Failed };
+                job = DockJobs.Checkpoint(job, "Failed", message[..Math.Min(message.Length, 600)]);
             }
             finally
             {
@@ -221,6 +239,13 @@ public partial class DashboardWindow
         var status = Text(job.Status.ToString(), 11, AssistantSecondary, true);
         status.Margin = new Thickness(0, 8, 0, 5);
         content.Children.Add(status);
+        foreach (var step in (job.Checkpoints ?? []).TakeLast(8))
+        {
+            var detail = Text(step.At.ToLocalTime().ToString("t") + "  " + step.Stage + "  " + step.Detail, 11, AssistantSecondary);
+            detail.TextWrapping = TextWrapping.Wrap;
+            detail.MaxHeight = 58;
+            content.Children.Add(detail);
+        }
         var result = Field("Job result", 0);
         result.IsReadOnly = true;
         result.TextWrapping = TextWrapping.Wrap;
@@ -250,6 +275,15 @@ public partial class DashboardWindow
         }
         else if (job.Status is DockJobStatus.Canceled or DockJobStatus.Failed or DockJobStatus.Interrupted)
         {
+            actions.Children.Add(ActionButton("Resume job", () =>
+            {
+                try
+                {
+                    QueueAssistantJob(new(job.Role, job.Task), job.Workspace, null, job.Canvas, job.Provider, job);
+                    refresh();
+                }
+                catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = error.Message; }
+            }));
             actions.Children.Add(ActionButton("Retry job", async () =>
             {
                 if (job.Role == "coding")
@@ -284,6 +318,16 @@ public partial class DashboardWindow
                 try { File.WriteAllText(dialog.FileName, job.Result); status.Text = "Saved."; }
                 catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = error.Message; }
             }));
+        }
+        if (job.Canvas is { } board)
+        {
+            actions.Children.Add(ActionButton("Open source board", () => ShowProjectCanvas(board.Space, board.Board)));
+            if (job.Status == DockJobStatus.Completed)
+                actions.Children.Add(ActionButton("Add result to board", () =>
+                {
+                    try { AddJobResultToCanvas(job); }
+                    catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = error.Message; }
+                }));
         }
         if (job.Proposal != null)
         {
