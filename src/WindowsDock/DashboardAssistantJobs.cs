@@ -146,11 +146,13 @@ public partial class DashboardWindow
         provider ??= resume?.Provider;
         provider ??= new JobProvider(AssistantSources[assistantConversations[assistantRole].SourceIndex].Provider,
             assistantModels[assistantConversations[assistantRole].SourceIndex] ?? AssistantSources[assistantConversations[assistantRole].SourceIndex].Model);
+        if (handoff.Role == "coding" && provider.Provider != AssistantProvider.CodexCli)
+            provider = new(AssistantProvider.CodexCli, "");
         send ??= provider.SendAsync;
         var job = resume == null
             ? new DockJob(Guid.NewGuid(), handoff.Role, handoff.Task, workspace, DateTimeOffset.Now,
                 DockJobStatus.Running, Environment.ProcessId, "", Provider: provider, Canvas: canvas)
-            : resume with { Status = DockJobStatus.Running, Worker = Environment.ProcessId, Started = DateTimeOffset.Now, Provider = provider };
+            : resume with { Status = DockJobStatus.Running, Worker = Environment.ProcessId, Started = DateTimeOffset.Now, Provider = provider, Proposal = null };
         job = DockJobs.Claim(job);
         job = DockJobs.Checkpoint(job, "Prepared", resume == null ? "Task accepted" : "Resuming from the recorded progress");
         var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -167,7 +169,7 @@ public partial class DashboardWindow
                     (resume.Result.Length == 0 ? "" : "\nPrevious output:\n" + resume.Result);
                 var result = handoff.Role == "coding"
                     ? new DockAssistantReply(await Task.Run(() => DockCodingJob.RunAsync(workspace!, brief, request.Token, job.Session,
-                        (stage, detail, session) => job = DockJobs.Checkpoint(job, stage, detail, session), job.Id), request.Token), [])
+                        (stage, detail, session) => job = DockJobs.Checkpoint(job, stage, detail, session), job.Id, job.Provider?.Model), request.Token), [])
                     : await DockAssistantTurn.RunAsync(handoff.Role, handoff.Instructions, [(true, brief)],
                         async (instructions, messages, token) =>
                         {
@@ -180,6 +182,11 @@ public partial class DashboardWindow
                     throw new InvalidOperationException("The provider returned an empty result.");
                 job = job with { Status = DockJobStatus.Completed, Result = result.Text[..Math.Min(result.Text.Length, 48_000)], Proposal = result.Proposal };
                 job = DockJobs.Checkpoint(job, "Completed", "Result saved");
+            }
+            catch (DockJobPausedException error)
+            {
+                job = job with { Status = DockJobStatus.Interrupted, Result = error.Message };
+                job = DockJobs.Checkpoint(job, "Paused", "Workspace steps saved for continuation");
             }
             catch (OperationCanceledException) when (request.IsCancellationRequested)
             {

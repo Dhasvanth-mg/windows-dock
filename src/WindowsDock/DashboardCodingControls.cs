@@ -76,6 +76,9 @@ public partial class DashboardWindow
         var help = Text("Use the local WebSocket address of the app server hosting the chats you want to control.", 12, AssistantSecondary);
         help.TextWrapping = TextWrapping.Wrap;
         content.Children.Add(help);
+        var liveSettings = Text("For model changes during a running turn, start the shared server with --enable step_model_switching.", 11, AssistantSecondary);
+        liveSettings.TextWrapping = TextWrapping.Wrap;
+        content.Children.Add(liveSettings);
         content.Children.Add(Labeled("App-server address", address));
         content.Children.Add(Labeled("Bearer token (optional)", secret));
         content.Children.Add(new WrapPanel { Children = { connect, forget } });
@@ -100,6 +103,9 @@ public partial class DashboardWindow
             var lookedUpModels = false;
             CodingModel[] availableModels = [];
             CancellationTokenSource? watching = null;
+            CodingLiveView? pendingView = null;
+            var paintQueued = 0;
+            var watchGeneration = 0;
             string? checkMessage = null;
             var audience = dock.Text("", 12, AssistantSecondary);
             audience.TextWrapping = TextWrapping.Wrap;
@@ -146,11 +152,12 @@ public partial class DashboardWindow
             var send = dock.ActionButton("Send");
             dock.MarkPrimary(send, true);
             var apply = dock.QuietButton("Apply model and thinking");
+            var applyNext = dock.QuietButton("Apply to next turn");
             var stop = dock.QuietButton("Stop turn");
             var cancel = dock.QuietButton("Cancel copy");
             var refresh = dock.QuietButton("Refresh");
             var setup = dock.QuietButton("Connect Codex");
-            content.Children.Add(new WrapPanel { Children = { send, apply, stop, cancel, refresh, setup } });
+            content.Children.Add(new WrapPanel { Children = { send, apply, applyNext, stop, cancel, refresh, setup } });
             content.Children.Add(feedback);
             var response = dock.Field("Latest response from the saved copy", 0);
             response.IsReadOnly = true;
@@ -160,6 +167,7 @@ public partial class DashboardWindow
 
             // Handlers are attached only now, once every control they repaint exists.
             apply.Click += (_, _) => _ = RequestAsync("apply");
+            applyNext.Click += (_, _) => _ = RequestAsync("apply-next");
             stop.Click += (_, _) => _ = RequestAsync("stop");
             cancel.Click += (_, _) => draft.Request?.Cancel();
             refresh.Click += (_, _) => _ = RefreshLiveAsync();
@@ -231,6 +239,8 @@ public partial class DashboardWindow
                     prompt.Text = draft.Text;
                 send.IsEnabled = !busy && !checking && !string.IsNullOrWhiteSpace(prompt.Text) && (!live || state?.CanSend == true);
                 apply.IsEnabled = !busy && !checking && state?.CanSend == true;
+                applyNext.IsEnabled = apply.IsEnabled;
+                applyNext.Visibility = live && state?.ActiveTurn != null ? Visibility.Visible : Visibility.Collapsed;
                 stop.IsEnabled = !busy && !checking && state?.ActiveTurn != null;
                 refresh.IsEnabled = !busy && !checking;
                 foreach (var button in new[] { apply, stop, refresh })
@@ -253,7 +263,8 @@ public partial class DashboardWindow
             {
                 if (!live || availableModels.Length == 0)
                     return;
-                var options = availableModels.FirstOrDefault(item => item.Id == (model.Text.Length == 0 ? selected.Model : model.Text));
+                var options = availableModels.FirstOrDefault(item => item.Id == (model.Text.Length == 0 ? selected.Model : model.Text))
+                    ?? (model.Text.Length == 0 ? availableModels.FirstOrDefault(item => item.IsDefault) : null);
                 var picked = draft.Effort;
                 efforts = new[] { "Current" }.Concat(options?.Efforts ?? []).ToArray();
                 effort.ItemsSource = efforts;
@@ -267,23 +278,35 @@ public partial class DashboardWindow
                 watching?.Cancel();
                 watching?.Dispose();
                 watching = CancellationTokenSource.CreateLinkedTokenSource(viewToken);
-                _ = CodingLiveConnection.WatchAsync(connection, selected.Id, update => dock.Dispatcher.BeginInvoke(() =>
+                var generation = ++watchGeneration;
+                _ = CodingLiveConnection.WatchAsync(connection, selected.Id, update =>
                 {
-                    if (viewToken.IsCancellationRequested || !live)
+                    if (generation != watchGeneration)
                         return;
-                    state = update.Connected ? update.State : null;
-                    checkMessage = update.Progress;
-                    draft.LiveReply = update.Reply;
-                    if (!availableModels.Select(item => item.Id).SequenceEqual(update.Models.Select(item => item.Id)))
-                    {
-                        availableModels = update.Models;
-                        var typed = model.Text;
-                        model.ItemsSource = availableModels.Select(item => item.Id).ToArray();
-                        model.Text = typed;
-                        UpdateEfforts();
-                    }
-                    Paint();
-                }), watching.Token);
+                    Interlocked.Exchange(ref pendingView, update);
+                    if (Interlocked.Exchange(ref paintQueued, 1) == 0)
+                        dock.Dispatcher.BeginInvoke(PaintLatest);
+                }, watching.Token);
+            }
+
+            void PaintLatest()
+            {
+                var update = Interlocked.Exchange(ref pendingView, null);
+                Interlocked.Exchange(ref paintQueued, 0);
+                if (update == null || viewToken.IsCancellationRequested || !live)
+                    return;
+                state = update.Connected ? update.State : null;
+                checkMessage = update.Progress;
+                draft.LiveReply = update.Reply;
+                if (!ReferenceEquals(availableModels, update.Models))
+                {
+                    availableModels = update.Models;
+                    var typed = model.Text;
+                    model.ItemsSource = availableModels.Select(item => item.Id).ToArray();
+                    model.Text = typed;
+                    UpdateEfforts();
+                }
+                Paint();
             }
 
             async Task RefreshLiveAsync()
@@ -352,10 +375,10 @@ public partial class DashboardWindow
                         await CodingSessionControls.StopAsync(connection!, selected.Id, targetTurn, request.Token);
                         draft.Feedback = "Stop requested.";
                     }
-                    else if (action == "apply")
+                    else if (action is "apply" or "apply-next")
                     {
-                        await CodingSessionControls.ApplyAsync(connection!, selected.Id, targetTurn, draft.Model, draft.Effort, request.Token);
-                        draft.Feedback = targetTurn == null ? "Settings applied to this chat." : "Settings applied to this turn.";
+                        await CodingSessionControls.ApplyAsync(connection!, selected.Id, targetTurn, draft.Model, draft.Effort, request.Token, action == "apply-next");
+                        draft.Feedback = targetTurn == null || action == "apply-next" ? "Settings saved for the next turn." : "Settings saved for upcoming steps in this turn.";
                     }
                     else
                     {

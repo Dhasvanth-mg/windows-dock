@@ -1,7 +1,10 @@
 namespace WindowsDock;
 
 internal enum ProjectResourceKind { Canvas, Contact, Note, VoiceMemo, Reminder, Workspace }
-internal sealed record ProjectResource(ProjectResourceKind Kind, string Target, string Label, Guid? Space = null);
+internal sealed record ProjectResource(ProjectResourceKind Kind, string Target, string Label, Guid? Space = null)
+{
+    public override string ToString() => Kind + " · " + Label;
+}
 internal sealed record DockProject(Guid Id, string Name, string? Repository, ProjectResource[] Links);
 
 internal static class DockProjects

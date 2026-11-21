@@ -44,7 +44,8 @@ internal static class DockJobs
         var next = job with
         {
             Checkpoints = [.. (job.Checkpoints ?? []).TakeLast(39), new(stage, DockDeskspaces.Clip(detail, 4000), DateTimeOffset.UtcNow)],
-            Session = session ?? job.Session
+            Session = session ?? job.Session,
+            Result = stage is "Provider response" or "Agent response" ? DockDeskspaces.Clip(detail, 48000) : job.Result
         };
         Save(next);
         return next;

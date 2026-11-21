@@ -40,14 +40,14 @@ internal static class DockCodingJob
             .Any(start => name.StartsWith(start, StringComparison.OrdinalIgnoreCase));
 
     internal static async Task<string> RunAsync(string workspace, string task, CancellationToken cancellation,
-        string? resumeSession = null, Action<string, string, string?>? checkpoint = null, Guid? job = null)
+        string? resumeSession = null, Action<string, string, string?>? checkpoint = null, Guid? job = null, string? model = null)
     {
         if (!IsWorkspace(workspace))
             throw new ArgumentException("Choose the root folder of a local Git workspace.");
         var executable = CodingExecutable();
         if (executable == null)
             return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation, job, checkpoint);
-        try { return await RunShellAsync(executable, workspace, task, cancellation, resumeSession, checkpoint); }
+        try { return await RunShellAsync(executable, workspace, task, cancellation, resumeSession, checkpoint, model); }
         catch (InvalidOperationException error) when (error.Message.StartsWith("Workspace shell unavailable:", StringComparison.Ordinal))
         {
             return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation, job, checkpoint);
@@ -55,7 +55,7 @@ internal static class DockCodingJob
     }
 
     private static async Task<string> RunShellAsync(string executable, string workspace, string task, CancellationToken cancellation,
-        string? resumeSession, Action<string, string, string?>? checkpoint)
+        string? resumeSession, Action<string, string, string?>? checkpoint, string? model)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -63,6 +63,12 @@ internal static class DockCodingJob
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
             StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            var choice = CodingSessionControls.Choices(AgentProvider.Codex, model, "");
+            start.ArgumentList.Add("--model");
+            start.ArgumentList.Add(choice.Model!);
+        }
         foreach (var flag in new[]
         {
             "--ask-for-approval", "never", "--disable", "hooks", "--disable", "plugins", "--disable", "remote_plugin",

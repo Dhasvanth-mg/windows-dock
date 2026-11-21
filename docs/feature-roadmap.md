@@ -1,8 +1,8 @@
 # Feature roadmap
 
-Reviewed November 19, 2026. These are proposed increments for the existing Windows Dock. The current request covers verification and deployment of coding controls and standalone Project canvases.
+Updated November 21, 2026. The seven selected coding, canvas, and project increments are implemented. The feature tracker records the automated checks, Windows workflow checks, live provider checks, and release status.
 
-## Suggested order
+## Selected increments
 
 | Priority | Improvement | What becomes easier | Completion check |
 | --- | --- | --- | --- |
@@ -19,6 +19,8 @@ Reviewed November 19, 2026. These are proposed increments for the existing Windo
 
 Start with connection discovery and clear per-chat capabilities. The current Codex connection accepts a local shared app server. A desktop client's private connection needs a provider-supported attachment route before live control can reach that exact session. A separate saved copy can continue its history with the selected CLI account.
 
+Delivered for shared Codex sessions. The pane receives progressive replies, recovers after disconnects, and loads model-specific thinking capabilities. A live signed-in check passed streaming, steering, settings changes, and interruption. Active settings changes require the host's `step_model_switching` feature. The next-turn action works independently of that feature.
+
 Then keep one connection alive while its Coding chats pane is open. Show progressive replies, tool progress and pending decisions as events arrive. Reconnect by reading current state before enabling another send. Retain the draft on timeout and distinguish delivery confirmation from a completed reply. Use the server's available models and supported thinking levels for the picker.
 
 Exercise approvals with a real provider hook. The pane should show the requested command or edit, its target and the current decision state. A completed or expired request must stop accepting decisions. Surface account and quota failures next to the composer, with the existing saved provider choices available.
@@ -27,9 +29,13 @@ Exercise approvals with a real provider hook. The pane should show the requested
 
 Keep the existing standalone board shelf, tool rail, local autosave and fullscreen editor. Add selection and a small contextual toolbar first. Grouping, alignment and redo should share one history model so a group move, connector adjustment and duplicate each remain a single undo step.
 
+Delivered. Multi-selection, grouped movement and duplication, alignment, persistent undo/redo, frames, locking, fit selection, and the minimap use the saved canvas model. PNG/PDF export and editable backups include the board's geometry and pictures. Local version restoration records another undoable change.
+
 Next add frames, locking, zoom-to-selection and a minimap that renders from saved geometry. Add export and version recovery after those operations have stable geometry and undo behaviour. Board images, imported items, tables and drawings need the same copy and export paths.
 
 Useful follow-ups are searchable board text, bookmarks to a region, reusable personal templates, checklist items and a presentation mode that moves through named frames. Agent-created notes should show their source conversation or job.
+
+Board-linked tasks now have editable briefs and return their reviewed results to the source board. Project pages link original resources while canvases remain independently usable. Jobs retain progress, provider choices and coding session IDs. The workspace editor saves encrypted operation checkpoints. A real coding run passed continuation with the same session ID.
 
 ## More ideas worth considering
 

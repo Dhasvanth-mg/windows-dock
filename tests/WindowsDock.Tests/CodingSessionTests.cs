@@ -64,6 +64,17 @@ public sealed class CodingSessionTests
     }
 
     [Fact]
+    public async Task HostsWithoutLiveSwitchingCanAcceptSettingsForTheNextTurn()
+    {
+        await using var server = new LocalServer { Status = "active", ActiveTurn = "turn-1", RejectLiveSettings = true };
+        var error = await Assert.ThrowsAsync<CodingControlException>(() => CodingSessionControls.ApplyAsync(server.Connection,
+            ThreadId, "turn-1", "test-model", "high", server.Token));
+        Assert.Contains("next turn", error.Message);
+        await CodingSessionControls.ApplyAsync(server.Connection, ThreadId, "turn-1", "test-model", "high", server.Token, nextTurn: true);
+        Assert.Single(server.Calls, call => call.Method == "thread/settings/update");
+    }
+
+    [Fact]
     public async Task AnOlderServerCanShowStatusWithoutEnablingAnUnidentifiedTurn()
     {
         await using var server = new LocalServer { Status = "active", MissingTurnList = true };
@@ -143,6 +154,7 @@ public sealed class CodingSessionTests
         internal bool MissingTurnList { get; init; }
         internal bool EmitReplies { get; init; }
         internal bool DropFirstSubscription { get; init; }
+        internal bool RejectLiveSettings { get; init; }
 
         internal LocalServer()
         {
@@ -200,6 +212,8 @@ public sealed class CodingSessionTests
                     };
                     var message = method == "thread/turns/list" && MissingTurnList
                         ? JsonSerializer.SerializeToUtf8Bytes(new { id, error = new { code = -32601, message = "Method not found" } })
+                        : method == "turn/settings/update" && RejectLiveSettings
+                        ? JsonSerializer.SerializeToUtf8Bytes(new { id, error = new { code = -32600, message = "turn settings updates require the step_model_switching feature" } })
                         : JsonSerializer.SerializeToUtf8Bytes(new { id, result });
                     await socket.SendAsync(message.AsMemory(), WebSocketMessageType.Text, true, Token);
                     if (method == "thread/resume")

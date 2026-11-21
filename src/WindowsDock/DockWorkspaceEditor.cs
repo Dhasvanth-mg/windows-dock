@@ -6,6 +6,8 @@ using System.Threading.Tasks;
 
 namespace WindowsDock;
 
+internal sealed class DockJobPausedException(string message) : Exception(message);
+
 internal static class DockWorkspaceEditor
 {
     private sealed record EditorTurn(bool User, string Text);
@@ -80,7 +82,7 @@ internal static class DockWorkspaceEditor
                     turns.Select(turn => new EditorTurn(turn.User, turn.Text)).ToArray(), observed, changed.ToArray(), step + 1)));
             progress?.Invoke("Workspace editor", output, null);
         }
-        return Describe("Reached the workspace tool limit.");
+        throw new DockJobPausedException(Describe("The workspace step limit was reached. Resume the job to continue from this checkpoint."));
 
         string Complete(string result)
         {

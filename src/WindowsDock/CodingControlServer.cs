@@ -36,6 +36,7 @@ internal sealed class CodingControlServer : IDisposable
         { FullMode = BoundedChannelFullMode.DropOldest, SingleWriter = true });
     private Task? reader;
     private int nextId;
+    private int bufferingNotifications;
     internal event Action<JsonElement>? Notification;
     internal event Action? Disconnected;
 
@@ -110,14 +111,22 @@ internal sealed class CodingControlServer : IDisposable
         pending[id] = completion;
         reader ??= ReadLoopAsync();
         if (observe != null)
+        {
+            Interlocked.Exchange(ref bufferingNotifications, 1);
             Notification += observe;
+        }
         try
         {
             await SendAsync(new { method, id, @params = parameters }, token).ConfigureAwait(false);
             var value = await completion.Task.WaitAsync(token).ConfigureAwait(false);
             var error = Property(value, "error");
             if (error.ValueKind == JsonValueKind.Object)
-                throw RequestError(method, error);
+            {
+                var failure = RequestError(method, error);
+                failure.Data["method"] = method;
+                failure.Data["serverMessage"] = String(error, "message") ?? "";
+                throw failure;
+            }
             return Property(value, "result").Clone();
         }
         finally
@@ -130,6 +139,7 @@ internal sealed class CodingControlServer : IDisposable
 
     internal async Task ObserveAsync(Action<JsonElement> observe, CancellationToken token)
     {
+        Interlocked.Exchange(ref bufferingNotifications, 1);
         try { observe(await notifications.Reader.ReadAsync(token).ConfigureAwait(false)); }
         catch (ChannelClosedException) { throw new CodingControlException("The Codex connection closed. Refresh before sending again."); }
     }
@@ -145,7 +155,8 @@ internal sealed class CodingControlServer : IDisposable
                 if (String(value, "method") != null)
                 {
                     var copy = value.Clone();
-                    notifications.Writer.TryWrite(copy);
+                    if (Volatile.Read(ref bufferingNotifications) != 0)
+                        notifications.Writer.TryWrite(copy);
                     Notification?.Invoke(copy);
                     await RejectCopyRequestAsync(value, lifetime.Token).ConfigureAwait(false);
                 }
@@ -227,7 +238,11 @@ internal sealed class CodingControlServer : IDisposable
         var code = rawCode.ValueKind == JsonValueKind.Number && rawCode.TryGetInt64(out var number) ? number : (long?)null;
         if (code == -32601)
             return new("This app-server version doesn't support that control.", code);
+        if (method == "thread/resume")
+            return new("This app server couldn't attach the chat. Open it on this host or use a saved copy.", code);
         var detail = String(error, "message") ?? "";
+        if (method == "turn/settings/update" && detail.Contains("step_model_switching", StringComparison.Ordinal))
+            return new("Live model changes are disabled on this server. Apply the settings to the next turn or enable live changes in your shared server.", code);
         if (detail.Contains("rate limit", StringComparison.OrdinalIgnoreCase) || detail.Contains("usage limit", StringComparison.OrdinalIgnoreCase))
             return new("Codex has reached a usage limit.", code);
         return new(method == "thread/read" ? "This chat isn't available on the connected app server." :

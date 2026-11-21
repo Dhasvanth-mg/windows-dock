@@ -93,6 +93,11 @@ internal static class DockCanvasEditing
     internal static DeskCanvas Lock(DeskCanvas board, IEnumerable<Guid> selected, bool locked)
     {
         var ids = Selection(board, selected);
+        if (!locked)
+        {
+            ids.UnionWith(board.Items.Where(item => ids.Contains(item.Id) && item.Frame != null).Select(item => item.Frame!.Value));
+            ids = Selection(board, ids);
+        }
         return board with { Items = board.Items.Select(item => ids.Contains(item.Id) ? item with { Locked = locked } : item).ToArray() };
     }
 

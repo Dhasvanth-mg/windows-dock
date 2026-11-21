@@ -91,6 +91,8 @@ internal static class DockDeskspaces
         return boards?.FirstOrDefault(board => board.Id == id);
     }
 
+    internal static DeskCanvasEntry? LocateCanvas(Guid id) => ListCanvases().FirstOrDefault(entry => entry.Canvas.Id == id);
+
     internal static DeskCanvas AddCanvas(Guid? space, string name)
     {
         var board = new DeskCanvas(Guid.NewGuid(), Label(name), []);

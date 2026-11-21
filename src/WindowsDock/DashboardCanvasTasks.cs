@@ -30,7 +30,14 @@ public partial class DashboardWindow
             workspace = PickCodingWorkspace(DialogOwner(window));
             feedback.Text = workspace ?? "";
         });
-        role.SelectionChanged += (_, _) => folder.Visibility = role.SelectedIndex == 3 ? Visibility.Visible : Visibility.Collapsed;
+        role.SelectionChanged += (_, _) =>
+        {
+            var coding = role.SelectedIndex == 3;
+            folder.Visibility = coding ? Visibility.Visible : Visibility.Collapsed;
+            provider.IsEnabled = !coding;
+            if (coding)
+                provider.SelectedIndex = 5;
+        };
         folder.Visibility = Visibility.Collapsed;
         content.Children.Add(Labeled("Task brief", brief));
         content.Children.Add(Labeled("Specialist", role));
@@ -60,7 +67,8 @@ public partial class DashboardWindow
         if (job.Canvas is not { } target || string.IsNullOrWhiteSpace(job.Result))
             throw new ArgumentException("This job has no board result.");
         var source = "dock-job:" + job.Id.ToString("D");
-        DockDeskspaces.ChangeCanvas(target.Space, target.Board, board =>
+        var location = DockDeskspaces.LocateCanvas(target.Board) ?? throw new ArgumentException("The source board is unavailable.");
+        DockDeskspaces.ChangeCanvas(location.SpaceId, target.Board, board =>
         {
             if (board.Items.Any(item => item.Source == source))
                 return board;
@@ -69,6 +77,6 @@ public partial class DashboardWindow
                 bounds.IsEmpty ? 24 : bounds.Top, job.Specialist + "\n\n" + job.Result) with { Width = 420, Height = 320, Source = source };
             return board with { Items = [.. board.Items, item] };
         });
-        ShowProjectCanvas(target.Space, target.Board);
+        ShowProjectCanvas(location.SpaceId, target.Board);
     }
 }

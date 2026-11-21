@@ -17,6 +17,7 @@ internal static class CodingLiveConnection
         CodingModel[] models = [];
         while (!token.IsCancellationRequested)
         {
+            var failure = "Connection lost. Reconnecting…";
             try
             {
                 using var connect = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -26,7 +27,6 @@ internal static class CodingLiveConnection
                 var state = await CodingSessionControls.InspectAsync(server, threadId, connect.Token).ConfigureAwait(false);
                 models = await CodingSessionControls.ReadModelsAsync(server, connect.Token).ConfigureAwait(false);
                 var progress = state.ActiveTurn == null ? "Ready" : "Working";
-                changed(new(true, state, models, text, progress));
                 server.Disconnected += () => disconnected = true;
                 server.Notification += value =>
                 {
@@ -63,6 +63,7 @@ internal static class CodingLiveConnection
                 };
                 if (state.Status is "idle" or "active")
                     await server.CallAsync("thread/resume", new { threadId, excludeTurns = true }, connect.Token).ConfigureAwait(false);
+                changed(new(true, state, models, text, progress));
                 retry = 1;
                 using var poll = new PeriodicTimer(TimeSpan.FromSeconds(3));
                 while (!disconnected && await poll.WaitForNextTickAsync(token).ConfigureAwait(false))
@@ -77,10 +78,19 @@ internal static class CodingLiveConnection
             {
                 if (token.IsCancellationRequested)
                     break;
+                if (error is CodingControlException protocol)
+                {
+                    failure = protocol.Message;
+                    if (protocol.Code is -32600 or -32601)
+                    {
+                        changed(new(false, null, models, text, failure));
+                        return;
+                    }
+                }
             }
             if (token.IsCancellationRequested)
                 break;
-            changed(new(false, null, models, text, "Connection lost. Reconnecting…"));
+            changed(new(false, null, models, text, failure));
             try { await Task.Delay(TimeSpan.FromSeconds(retry), token).ConfigureAwait(false); }
             catch (OperationCanceledException) { break; }
             retry = Math.Min(20, retry * 2);

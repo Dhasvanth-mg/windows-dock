@@ -36,13 +36,13 @@ internal static class DockCanvasArchive
         var header = zip.GetEntry("board.json") ?? throw new ArgumentException("This isn't a board backup.");
         if (header.Length > 4 * 1024 * 1024)
             throw new ArgumentException("This board has too much content to import.");
-        CanvasBackup backup;
-        using (var source = header.Open())
-            backup = JsonSerializer.Deserialize<CanvasBackup>(source) ?? throw new ArgumentException("The backup is empty.");
+        var headerBytes = ReadEntry(header, 4 * 1024 * 1024);
+        var backup = JsonSerializer.Deserialize<CanvasBackup>(headerBytes) ?? throw new ArgumentException("The backup is empty.");
         if (backup.Version != 1 || backup.Board == null)
             throw new ArgumentException("This board backup version isn't supported.");
         Validate(backup.Board);
         var images = new Dictionary<string, byte[]>();
+        var read = headerBytes.Length;
         foreach (var id in backup.Board.Items.Select(item => item.Image).OfType<string>().Distinct())
         {
             if (id.Length != 64 || !id.All(Uri.IsHexDigit))
@@ -50,10 +50,8 @@ internal static class DockCanvasArchive
             var entry = zip.GetEntry("images/" + id + ".png") ?? throw new ArgumentException("A board picture is missing.");
             if (entry.Length > 16 * 1024 * 1024)
                 throw new ArgumentException("A board picture is too large.");
-            using var input = entry.Open();
-            using var memory = new MemoryStream();
-            input.CopyTo(memory);
-            var bytes = memory.ToArray();
+            var bytes = ReadEntry(entry, Math.Min(16 * 1024 * 1024, MaxBytes - read));
+            read += bytes.Length;
             if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(id, StringComparison.OrdinalIgnoreCase) || bytes.Length < 24 ||
                 !bytes.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
                 throw new ArgumentException("A board picture failed verification.");
@@ -92,5 +90,20 @@ internal static class DockCanvasArchive
         if (id.Length != 64 || !id.All(Uri.IsHexDigit))
             throw new ArgumentException("The board has an invalid picture reference.");
         return File.ReadAllBytes(DockData.FilePath(Path.Combine("desk-images", id + ".png")));
+    }
+
+    private static byte[] ReadEntry(ZipArchiveEntry entry, int limit)
+    {
+        using var input = entry.Open();
+        using var bytes = new MemoryStream();
+        var buffer = new byte[8192];
+        int count;
+        while ((count = input.Read(buffer)) != 0)
+        {
+            if (bytes.Length + count > limit)
+                throw new ArgumentException("The expanded board backup is too large.");
+            bytes.Write(buffer, 0, count);
+        }
+        return bytes.ToArray();
     }
 }

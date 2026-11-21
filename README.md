@@ -81,6 +81,12 @@ Open **Desk → Deskspace** or find it in Widgets. Each named space keeps select
 - **People networks** link contacts with named relationships. Use the directory to save an email address, phone number, website, notes, and a chosen or pasted photo. Each network can also keep its own notes about a contact.
 - **Project canvases** hold sketch strokes, sticky notes, text boxes, shapes, stickers, images, charts, tables, and connectors. Paste a copied image, plain text, or spreadsheet cells. Select an item to recolor it, resize it from its corner, or connect it to another item. Scroll to zoom and right-drag to pan.
 
+Open **Project canvases** directly from Desk, Widgets, or Search to use a board on its own. Shift-click or drag across empty space to select several items. The selection controls offer grouping, alignment, duplication, locking, framing, and fit selection. Frames carry their contents when moved. Click the minimap to move around the board. **Ctrl+A** selects everything, **Ctrl+D** duplicates the selection, **Ctrl+G** groups it, and **Ctrl+Z/Ctrl+Y** undo and redo. History is saved with the board.
+
+The canvas files button exports PNG, PDF, and an editable `.dockboard` backup containing its pictures. Import a backup from the canvas shelf, or restore a recent version from the files panel. **Agent task** opens an editable brief containing selected notes. Completed jobs can add their result to the original board. A resulting note links back to its source job.
+
+**Projects** in Desk and Widgets links repositories, canvases, contacts, notes, recordings, reminders, and saved window layouts. The links open the original items. Boards can remain standalone and can be linked to several projects.
+
 ### Play
 
 **Play → Casino** keeps a local fictional chip wallet and round history. Play blackjack, both roulette wheels, baccarat, slots, pass-line craps, sic bo, four-spot keno, video poker, three-card poker, or heads-up no-limit Texas Hold’em. Choose a poker rival and big blind, then check, call, bet, raise, go all in, or fold as each street allows. Both seats start with the same effective stack, capped at 100 big blinds, and the button alternates. Statistics show results by table and rival, milestones, and recent profit and loss. Reopen a poker hand in Play history to see its betting transcript. [Poker TDA rulebook](https://www.pokertda.com/view-poker-tda-rules/)
@@ -98,6 +104,12 @@ Any of the four dock assistants can look up dock state, change volume or output,
 Ask Orbit to hand off substantial work. Lark handles research, Scribe drafts and edits, Fern plans, and Bolt codes. Confirm the brief to start it, then open **Jobs** to check its progress after closing the chat. Bolt asks for a local Git workspace and uses the signed-in Codex CLI. A standalone CLI can run workspace commands. When the Windows command runner cannot start, Bolt can still read and edit project text files through the dock's workspace editor. The job result identifies shell checks that remain. Up to two jobs can run at once. A job that loses its dock process is marked interrupted the next time you open Jobs.
 
 **Retry job** can start a new coding run in its original project after confirmation. For the other specialists it puts the brief in Orbit’s draft for review.
+
+**Resume job** keeps the existing job and recorded progress. Coding runs resume their saved CLI session when available. The workspace editor saves an encrypted checkpoint after each operation and continues from that step after an interruption. Specialist jobs retain their provider and completed responses. The job details show recent checkpoints and links to their source board.
+
+In Coding chats, **Controls** can use a shared local Codex app-server connection configured in Setup. The pane shows progressive replies and turn status, reconnects after a connection drops, and offers the selected model's supported thinking levels. Live actions check the selected chat and active turn before sending. The shared connection must host the selected conversation. Private desktop connections offer a separate saved-copy conversation.
+
+Live model and thinking changes require the shared server's `step_model_switching` feature. Start that host with `--enable step_model_switching` to apply settings to upcoming steps of a running turn. **Apply to next turn** saves the selected settings for the next turn on the current host.
 
 External coding agents can connect over stdio. Replace the executable path with your installed path.
 

@@ -51,7 +51,8 @@ public sealed class CanvasWorkflowTests : IDisposable
         var moved = DockCanvasEditing.Move(board, [sticky.Id], 500, 200);
         Assert.Equal(sticky.X, moved.Items.First(item => item.Id == sticky.Id).X);
         Assert.Equal(2, DockCanvasEditing.Delete(board, [frame.Id]).Items.Length);
-        board = DockCanvasEditing.Lock(board, [frame.Id], false);
+        board = DockCanvasEditing.Lock(board, [sticky.Id], false);
+        Assert.All(board.Items, item => Assert.False(DockCanvasEditing.IsLocked(board, item)));
         Assert.Empty(DockCanvasEditing.Delete(board, [frame.Id]).Items);
     }
 
@@ -143,5 +144,18 @@ public sealed class CanvasWorkflowTests : IDisposable
         var resumed = interrupted with { Worker = Environment.ProcessId, Started = DateTimeOffset.UtcNow, Status = DockJobStatus.Running };
         DockJobs.Claim(resumed);
         Assert.Throws<InvalidOperationException>(() => DockJobs.Claim(resumed));
+    }
+
+    [Fact]
+    public void AProviderCheckpointRetainsTheFullDraftForResumption()
+    {
+        var draft = new string('a', 12000);
+        var job = new DockJob(Guid.NewGuid(), "writing", "Prepare a draft", null, DateTimeOffset.UtcNow,
+            DockJobStatus.Running, int.MaxValue, "");
+        DockJobs.Checkpoint(job, "Provider response", draft);
+        var interrupted = Assert.Single(DockJobs.Load());
+        Assert.Equal(DockJobStatus.Interrupted, interrupted.Status);
+        Assert.Equal(draft, interrupted.Result);
+        Assert.Equal(4000, Assert.Single(interrupted.Checkpoints!).Detail.Length);
     }
 }

@@ -21,9 +21,16 @@ public partial class DashboardWindow
         AutomationProperties.SetName(choices, "Project to open");
         var title = Field("New project name", 100);
         title.Tag = "Project name";
-        content.Children.Add(choices);
-        content.Children.Add(title);
-        content.Children.Add(ActionButton("Create project", () => Run(() => ShowProjects(DockProjects.Add(title.Text).Id))));
+        var create = new StackPanel { Visibility = projects.Length == 0 ? Visibility.Visible : Visibility.Collapsed };
+        create.Children.Add(title);
+        create.Children.Add(ActionButton("Create project", () => Run(() => ShowProjects(DockProjects.Add(title.Text).Id))));
+        var top = new DockPanel();
+        var add = QuietButton("New project", () => { create.Visibility = Visibility.Visible; title.Focus(); });
+        DockPanel.SetDock(add, Dock.Right);
+        top.Children.Add(add);
+        top.Children.Add(choices);
+        content.Children.Add(top);
+        content.Children.Add(create);
         content.Children.Add(feedback);
         var details = new StackPanel();
         content.Children.Add(details);
@@ -38,12 +45,15 @@ public partial class DashboardWindow
                 return;
             var rename = Field("Project name", 100);
             rename.Text = project.Name;
-            details.Children.Add(rename);
-            details.Children.Add(QuietButton("Save name", () => Run(() =>
+            var renameForm = new StackPanel { Visibility = Visibility.Collapsed };
+            renameForm.Children.Add(rename);
+            renameForm.Children.Add(QuietButton("Save name", () => Run(() =>
             {
                 DockProjects.Change(project.Id, saved => saved with { Name = DockDeskspaces.Label(rename.Text) });
                 ShowProjects(project.Id);
             })));
+            details.Children.Add(QuietButton("Rename project", () => { renameForm.Visibility = Visibility.Visible; rename.Focus(); }));
+            details.Children.Add(renameForm);
             details.Children.Add(ActionButton(project.Repository == null ? "Choose repository" : "Open repository", () => Run(() =>
             {
                 if (project.Repository != null)
@@ -84,7 +94,7 @@ public partial class DashboardWindow
             resources.AddRange(Workspaces().Select(workspace => new ProjectResource(ProjectResourceKind.Workspace, workspace.Name, workspace.Name)));
             var available = resources.Where(resource => !project.Links.Any(link => link.Kind == resource.Kind && link.Target == resource.Target && link.Space == resource.Space))
                 .OrderBy(resource => resource.Kind).ThenBy(resource => resource.Label).ToArray();
-            var picker = new ComboBox { ItemsSource = available, DisplayMemberPath = nameof(ProjectResource.Label), SelectedIndex = 0 };
+            var picker = new ComboBox { ItemsSource = available, SelectedIndex = 0 };
             AutomationProperties.SetName(picker, "Project linked item");
             details.Children.Add(Labeled("Link an existing item", picker));
             details.Children.Add(ActionButton("Link item", () => Run(() =>
@@ -116,15 +126,18 @@ public partial class DashboardWindow
             switch (link.Kind)
             {
                 case ProjectResourceKind.Canvas:
-                    if (DockDeskspaces.FindCanvas(link.Space, Guid.Parse(link.Target)) == null)
+                    var location = DockDeskspaces.LocateCanvas(Guid.Parse(link.Target));
+                    if (location == null)
                         throw new IOException("This canvas is unavailable.");
-                    ShowProjectCanvas(link.Space, Guid.Parse(link.Target));
+                    ShowProjectCanvas(location.SpaceId, Guid.Parse(link.Target));
                     break;
                 case ProjectResourceKind.Contact: ShowDeskPeople(null, selected: Guid.Parse(link.Target)); break;
                 case ProjectResourceKind.Note: ShowDeskNote(null, Guid.Parse(link.Target)); break;
                 case ProjectResourceKind.VoiceMemo: ShowVoiceMemos(Guid.Parse(link.Target)); break;
                 case ProjectResourceKind.Reminder:
                     var reminder = JsonSerializer.Deserialize<Reminder>(link.Target)!;
+                    if (!DockReminders.Load().Contains(reminder))
+                        throw new ArgumentException("This reminder has been changed or removed. Link its current version from the project page.");
                     var (dialog, body, _) = CreateDockPanel("Project reminder", "", 460, 0xE787, accent,
                         backAction: () => ShowProjects(choices.SelectedItem is DockProject project ? project.Id : null));
                     body.Children.Add(Text(reminder.Title, 16, AssistantInk));

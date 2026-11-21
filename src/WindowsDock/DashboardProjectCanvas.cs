@@ -27,6 +27,11 @@ public partial class DashboardWindow
     private void ShowProjectCanvas(Guid? desk, Guid boardId, bool fromLibrary = false)
     {
         var board = DockDeskspaces.FindCanvas(desk, boardId);
+        if (board == null && DockDeskspaces.LocateCanvas(boardId) is { } relocated)
+        {
+            desk = relocated.SpaceId;
+            board = relocated.Canvas;
+        }
         if (board == null)
             return;
         var library = fromLibrary || desk == null;
@@ -146,6 +151,13 @@ public partial class DashboardWindow
         var editRow = new StackPanel { Orientation = Orientation.Horizontal };
         editRow.Children.Add(ChipIcon(0xE7A7, "Undo (Ctrl+Z)", Undo));
         editRow.Children.Add(ChipIcon(0xE7A6, "Redo (Ctrl+Y)", Redo));
+        editRow.Children.Add(ChipIcon(0xE8B3, "Select all canvas items", () =>
+        {
+            selection.Clear();
+            selection.UnionWith(board.Items.Select(item => item.Id));
+            selected = selection.Count == 0 ? null : selection.First();
+            Draw(); Inspect();
+        }));
         editRow.Children.Add(ChipIcon(0xE77F, "Paste a picture, text or table cells (Ctrl+V)", () => Run(Paste)));
         editRow.Children.Add(ChipIcon(0xE713, "Canvas name and settings", () => Select(null)));
         editRow.Children.Add(ChipIcon(0xE74E, "Export and recover canvas", () => ShowCanvasFiles(desk, boardId)));
@@ -666,7 +678,7 @@ public partial class DashboardWindow
             };
             shape.MouseMove += (_, args) =>
             {
-                if (drag is not { } from)
+                if (drag is not { } from || args.LeftButton != MouseButtonState.Pressed)
                     return;
                 var delta = args.GetPosition(drawing) - from;
                 foreach (var entry in board.Items.Where(entry => moving.Contains(entry.Id)))
@@ -974,6 +986,8 @@ public partial class DashboardWindow
             }
 
             sidebar.Children.Add(SectionTitle(CanvasTitle(item.Kind) + (item.From != null ? " (connector)" : "")));
+            if (item.Source?.StartsWith("dock-job:", StringComparison.Ordinal) == true && Guid.TryParse(item.Source[9..], out var sourceJob))
+                sidebar.Children.Add(QuietButton("Open source job", () => ShowJobDetails(sourceJob)));
             var hasText = item.Kind is not (DeskItemKind.Image or DeskItemKind.Ink or DeskItemKind.Line or DeskItemKind.Arrow);
             if (hasText)
             {

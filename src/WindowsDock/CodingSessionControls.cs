@@ -42,7 +42,7 @@ internal sealed record CodingLiveState(string Status, string? ActiveTurn = null,
 {
     internal bool CanSend => Status == "idle" || ActiveTurn != null;
 }
-internal sealed record CodingModel(string Id, string Label, string[] Efforts, string? DefaultEffort);
+internal sealed record CodingModel(string Id, string Label, string[] Efforts, string? DefaultEffort, bool IsDefault = false);
 
 internal static class CodingSessionControls
 {
@@ -109,14 +109,14 @@ internal static class CodingSessionControls
     }
 
     internal static async Task ApplyAsync(CodingConnection connection, string threadId, string? expectedTurnId, string model,
-        string effort, CancellationToken token)
+        string effort, CancellationToken token, bool nextTurn = false)
     {
         var (chosenModel, chosenEffort) = Choices(AgentProvider.Codex, model, effort);
         if (chosenModel == null && chosenEffort == null)
             throw new ArgumentException("Choose a model or thinking level first.");
         using var server = await CodingControlServer.ConnectAsync(connection, token).ConfigureAwait(false);
         await CheckTurnAsync(server, threadId, expectedTurnId, token).ConfigureAwait(false);
-        if (expectedTurnId == null)
+        if (expectedTurnId == null || nextTurn)
             await server.CallAsync("thread/settings/update", new { threadId, model = chosenModel, effort = chosenEffort }, token).ConfigureAwait(false);
         else
             await server.CallAsync("turn/settings/update", new { threadId, turnId = expectedTurnId, model = chosenModel, effort = chosenEffort }, token).ConfigureAwait(false);
@@ -169,7 +169,7 @@ internal static class CodingSessionControls
             var efforts = options.ValueKind == JsonValueKind.Array ? options.EnumerateArray()
                 .Select(option => String(option, "reasoningEffort")).OfType<string>().Distinct().ToArray() : [];
             return new CodingModel(String(model, "model")!, String(model, "displayName") ?? String(model, "model")!,
-                efforts, String(model, "defaultReasoningEffort"));
+                efforts, String(model, "defaultReasoningEffort"), Property(model, "isDefault").ValueKind == JsonValueKind.True);
         }).ToArray();
     }
 }
