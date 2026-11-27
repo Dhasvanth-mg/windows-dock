@@ -103,6 +103,28 @@ public sealed class PodsTests : IDisposable
     }
 
     [Fact]
+    public void MicStageProgressCannotReplaceDeviceStateAndKeepsSlotsSeparate()
+    {
+        var state = new PodsState();
+        Apply(state, """{"type":"init","state":{"listeningMode":"adaptive","ready":true}}""");
+        Apply(state, """{"type":"micStage","slot":"mode","id":"dpdfnet8","state":"loading"}""");
+        Apply(state, """{"type":"micStage","slot":"enhancement","id":"clearAuto","state":"ready"}""");
+        Assert.Equal("adaptive", PodsState.String(PodsState.Property(state.State, "listeningMode")));
+        Assert.True(PodsState.Bool(PodsState.Property(state.State, "ready")));
+        Assert.Equal("loading", PodsState.String(PodsState.Property(state.Get("micStage-mode"), "state")));
+        Assert.Equal("ready", PodsState.String(PodsState.Property(state.Get("micStage-enhancement"), "state")));
+    }
+
+    [Fact]
+    public void ProviderErrorUsesTheReportedPairAndCodeWithoutLeakingTemplatePlaceholders()
+    {
+        var state = new PodsState();
+        Apply(state, """{"type":"init","labels":{"toast.noResponse":"{name} did not respond ({code})."},"devices":[{"id":"pair","name":"Travel Pods"}]}""");
+        Apply(state, """{"type":"toast","toast":"noResponse","device":"pair","code":"T1"}""");
+        Assert.Equal("Travel Pods did not respond (T1).", state.Notice);
+    }
+
+    [Fact]
     public void ResetRemovesCapabilitiesAndLanguageDataFromThePreviousBackend()
     {
         var state = new PodsState();

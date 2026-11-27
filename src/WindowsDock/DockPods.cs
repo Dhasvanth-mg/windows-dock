@@ -73,7 +73,20 @@ internal sealed class PodsState
             }).ToArray());
             return;
         }
-        if (type == "toast") { Notice = String(Property(message, "toast")); return; }
+        if (type == "micStage")
+        {
+            var slot = String(Property(message, "slot"));
+            if (slot is "mode" or "enhancement") fields["micStage-" + slot] = message.Clone();
+            return;
+        }
+        if (type == "toast")
+        {
+            var id = String(Property(message, "toast")) ?? "requestFailed";
+            var device = Devices.FirstOrDefault(item => String(Property(item, "id")) == String(Property(message, "device")));
+            Notice = Label("toast." + id, id).Replace("{name}", String(Property(device, "name")) ?? "AirPods", StringComparison.Ordinal)
+                .Replace("{code}", String(Property(message, "code")) ?? "", StringComparison.Ordinal);
+            return;
+        }
         foreach (var item in message.EnumerateObject().Where(item => item.Name != "type"))
             fields[type == "micConfig" && item.Name == "config" ? "micConfig" :
                 type == "mic" && item.Name == "status" ? "mic" : item.Name] = item.Value.Clone();

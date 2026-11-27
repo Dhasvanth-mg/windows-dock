@@ -22,6 +22,9 @@ public partial class DashboardWindow
     private int podsQueued;
     private int podsResync;
     private Window? podsNotification;
+    private Window? podsWidgetWindow;
+    private StackPanel? podsWidgetBody;
+    private bool podsRecording;
     private string? podsOffersKey;
 
     private void InitializePods()
@@ -62,7 +65,7 @@ public partial class DashboardWindow
             connection.Failed += message => Dispatcher.InvokeAsync(() =>
             {
                 if (podsConnection != connection) return;
-                podsState.Fail(message);
+                podsState.Clear(message);
                 RefreshPodsViews();
             });
         }
@@ -86,8 +89,13 @@ public partial class DashboardWindow
                 podsState.Apply(next.Channel, next.Message);
                 if (next.Channel == "host" && PodsState.String(PodsState.Property(next.Message, "type")) == "show")
                 {
-                    Activate();
-                    ShowPodsWidget();
+                    if (podsWidgetBody is { IsVisible: true, IsHitTestVisible: true } && podsWidgetWindow != null) podsWidgetWindow.Close();
+                    else { Activate(); ShowPodsWidget(); }
+                }
+                if (next.Channel == "host" && PodsState.String(PodsState.Property(next.Message, "type")) == "focusPopup")
+                {
+                    podsNotification?.Activate();
+                    podsNotification?.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
                 }
                 if (next.Channel == "osd" && DockPods.Load().Alerts)
                 {
@@ -105,6 +113,13 @@ public partial class DashboardWindow
     }
 
     private void RefreshPodsViews() { foreach (var render in podsViews.ToArray()) render(); }
+
+    private void SetPodsRecording(bool value)
+    {
+        if (podsRecording == value) return;
+        podsRecording = value;
+        if (value || podsConnection is { Running: true }) _ = SendPodsAsync(new { type = "recordHotkey", value });
+    }
 
     private void ReleasePodsIfUnused()
     {
@@ -171,6 +186,7 @@ public partial class DashboardWindow
             DockTaskbar.AnchorTop(screen.Bounds, dpi.DpiScaleY) / dpi.DpiScaleY - height - 10);
         podsNotification = window;
         window.Closed += (_, _) => { if (podsNotification == window) podsNotification = null; };
+        window.PreviewKeyDown += (_, args) => { if (args.Key == System.Windows.Input.Key.Escape) { args.Handled = true; window.Close(); } };
         window.Show();
         return window;
     }

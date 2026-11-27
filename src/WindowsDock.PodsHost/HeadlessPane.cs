@@ -44,7 +44,13 @@ namespace WPods.Ui
         public void SetBounds(Rectangle bounds) { }
         public void SetVisible(bool visible) { }
         public void SetBackground(Color background) { }
-        public void Focus() { }
+        public void Focus()
+        {
+            if (channel != "popup") return;
+            if (int.TryParse(Environment.GetEnvironmentVariable("WINDOWSDOCK_PODS_PARENT"), out var parent))
+                NativeUi.AllowSetForegroundWindow(parent);
+            BridgeOutput.Write("host", "{\"type\":\"focusPopup\"}");
+        }
         public void NotifyMoved() { }
         public Task SuspendAsync() => Task.CompletedTask;
         public void Dispose() { disposed = true; Ready = false; if (Main == this) Main = null; if (Popup == this) Popup = null; }

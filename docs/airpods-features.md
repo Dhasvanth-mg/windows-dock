@@ -36,10 +36,14 @@ The existing dock theme replaces WPods' separate light/dark window and tray UI. 
 
 Monitoring is off by default. Opening the widget starts the backend if the bridge is available. Leaving all AirPods views stops it after 15 seconds unless background monitoring is enabled. Background monitoring is needed for ear detection, nearby offers and hotkeys while the widget is closed.
 
-Audio models load on microphone capture, not when opening the widget. Mixer playback and low latency streams are optional. Heavy models remain available but their cost appears in the model picker. The dock and its headless backend share the package's self-contained runtime files rather than shipping a second runtime copy. Native audio libraries and models stay in the separately installed bridge directory.
+Audio models load on microphone capture, not when opening the widget. New profiles use the light GTCRN Standard model, the light DFN3 Voice Isolation model and unprocessed Raw for Wide Spectrum. Existing choices are preserved. Mixer playback and low latency streams are optional. Heavy models remain available but their cost appears in the model picker. The dock and its headless backend share the package's self-contained runtime files rather than shipping a second runtime copy. Native audio libraries and models stay in the separately installed bridge directory.
+
+The headless user process measured about 19 MB of private memory with official native assets, without a browser or processing model loaded. That measurement excludes the separately installed Bluetooth bridge service. Once installed, the service keeps providing Windows' virtual Bluetooth adapter even when the dock's user process has stopped.
 
 ## Hardware and setup
 
 The advanced features require WPods' service and signed USB/IP driver. Installing that bridge requires administrator rights, can reconnect Bluetooth devices and may require a Windows restart. Setup remains interactive. Disable WPods' separate sign-in launch when using the dock and keep its tray process closed. Its service can continue running.
+
+Bridge updates use the upstream installer. If it opens the original WPods tray app, close that app before reconnecting the dock's backend.
 
 Features depend on the AirPods model, firmware and Bluetooth adapter. The dock uses reported capabilities and confirmed state. Hearing assistance requires enrollment on an iPhone or iPad, and Hearing Aid requires Transparency. Older pairs without stereo mic support keep the upstream Hands-Free/HD voice limitations. Hardware audio, mic quality and sensor readings must be checked on supported hardware before they can be described as verified.

@@ -58,7 +58,16 @@ internal static class Program
             Application.SetCompatibleTextRenderingDefault(false);
             var locales = Localization.Load(Path.Combine(AppContext.BaseDirectory, "Pods", "locales"))
                 ?? throw new IOException("AirPods language files are missing. Reinstall the dock package.");
+            var firstUse = !File.Exists(Path.Combine(data, "settings.json"));
             var settings = new SettingsStore(Path.GetFullPath(data), Path.Combine(data, "unused-legacy.jsonl"));
+            if (firstUse)
+            {
+                settings.SetMic(MicConfig.Default with { Models = new Dictionary<MicMode, string>(MicConfig.Default.Models)
+                {
+                    [MicMode.VoiceIsolation] = "dfn3-residual",
+                    [MicMode.WideSpectrum] = "raw"
+                } });
+            }
             var connections = new ConnectionManager(settings);
             var mic = new MicPipeline(connections);
             var keepAlive = new LowLatencyKeepAlive(connections);

@@ -38,6 +38,7 @@ internal sealed class PodsConnection : IDisposable
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
                 StandardInputEncoding = new UTF8Encoding(false), StandardOutputEncoding = new UTF8Encoding(false),
                 WorkingDirectory = Path.GetDirectoryName(executable)! };
+            info.Environment["WINDOWSDOCK_PODS_PARENT"] = Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture);
             foreach (var argument in new[] { "--engine", engine, "--data", DockData.FilePath("AirPods") }) info.ArgumentList.Add(argument);
             process?.Dispose();
             process = Process.Start(info) ?? throw new IOException("Could not start the AirPods backend.");

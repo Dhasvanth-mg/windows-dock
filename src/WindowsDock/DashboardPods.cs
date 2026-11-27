@@ -19,6 +19,9 @@ public partial class DashboardWindow
     private void ShowPodsWidget()
     {
         var (window, content, cancellation) = CreateDockPanel("AirPods", "", 540, 0xE7F6, accent, widget: true, height: 600);
+        podsWidgetWindow = window;
+        podsWidgetBody = content;
+        window.Closed += (_, _) => { if (podsWidgetWindow == window) { podsWidgetWindow = null; podsWidgetBody = null; } };
         BuildPods(content, cancellation);
         window.Show();
     }
@@ -42,6 +45,7 @@ public partial class DashboardWindow
             var choice = name;
             var button = QuietButton(name, () => { tab = choice; Render(); });
             button.Tag = choice;
+            button.Margin = new Thickness(0, 0, 16, 0);
             tabsRow.Children.Add(button);
         }
         content.Loaded += (_, _) => Mount();
@@ -66,6 +70,7 @@ public partial class DashboardWindow
             if (!mounted) return;
             mounted = false;
             podsViews.Remove(Render);
+            SetPodsRecording(false);
             ReleasePodsIfUnused();
         }
         void Render()
@@ -75,7 +80,12 @@ public partial class DashboardWindow
                 Keyboard.FocusedElement is ComboBox picker && picker.IsDropDownOpen) return;
             header.Children.Clear();
             body.Children.Clear();
-            foreach (Button button in tabsRow.Children) button.FontWeight = (string)button.Tag == tab ? FontWeights.SemiBold : FontWeights.Normal;
+            foreach (Button button in tabsRow.Children)
+            {
+                var active = (string)button.Tag == tab;
+                button.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                button.Foreground = active ? AssistantInk : AssistantSecondary;
+            }
             var devices = podsState.Devices;
             if (!devices.Any(device => S(device, "id") == selected)) selected = podsState.Attached ?? devices.Select(device => S(device, "id")).FirstOrDefault();
             var device = devices.FirstOrDefault(item => S(item, "id") == selected);
@@ -255,6 +265,12 @@ public partial class DashboardWindow
             Section(L("mic.title", "Microphone"));
             var mic = PodsState.String(podsState.Get("mic")) ?? "notActive";
             Note(L("mic.status." + mic, mic));
+            foreach (var slot in new[] { "mode", "enhancement" })
+            {
+                var stage = podsState.Get("micStage-" + slot);
+                if (S(stage, "state") is "loading" or "failed")
+                    Note((slot == "mode" ? "Mic model" : "Voice enhancement") + " · " + S(stage, "state"));
+            }
             Note("Processing starts only when an app captures the microphone. Raw uses no suppression. Low latency options keep audio awake and use more power.");
             var host = PodsState.Property(device, "host");
             var config = podsState.Get("micConfig");
@@ -309,7 +325,8 @@ public partial class DashboardWindow
             foreach (var flow in new[] { "input", "output" })
             {
                 Section(flow == "input" ? "Microphones and inputs" : "Audio outputs");
-                var devices = PodsState.Array(PodsState.Property(mixer, "devices")).Where(item => S(item, "flow") == flow).ToArray();
+                var devices = PodsState.Array(PodsState.Property(mixer, "devices")).Where(item => S(item, "flow") == flow &&
+                    (S(item, "state") == "active" || (S(item, "state") == "disabled" ? B(mixer, "hideDisabled") != true : B(mixer, "hideDisconnected") != true))).ToArray();
                 foreach (var device in devices)
                 {
                     var id = S(device, "id");
@@ -351,8 +368,8 @@ public partial class DashboardWindow
                     ((mods & 8) != 0 ? "Win+" : "") + ((mods & 2) != 0 ? "Ctrl+" : "") + ((mods & 1) != 0 ? "Alt+" : "") +
                     ((mods & 4) != 0 ? "Shift+" : "") + KeyInterop.KeyFromVirtualKey(vk), IsEnabled = podsState.Initialized };
                 AutomationProperties.SetName(field, "Shortcut for " + action);
-                field.GotKeyboardFocus += (_, _) => { field.Text = "Press shortcut…"; _ = SendPodsAsync(new { type = "recordHotkey", value = true }); };
-                field.LostKeyboardFocus += (_, _) => _ = SendPodsAsync(new { type = "recordHotkey", value = false });
+                field.GotKeyboardFocus += (_, _) => { field.Text = "Press shortcut…"; SetPodsRecording(true); };
+                field.LostKeyboardFocus += (_, _) => SetPodsRecording(false);
                 field.PreviewKeyDown += (_, args) =>
                 {
                     args.Handled = true;
@@ -379,7 +396,7 @@ public partial class DashboardWindow
         {
             var preferences = DockPods.Load();
             Section("Bluetooth bridge");
-            Note("Advanced AirPods controls use WPods' Bluetooth bridge and signed USB/IP driver. Setup needs administrator rights and may reconnect Bluetooth devices. Keep the WPods tray app closed while the dock controls your AirPods.");
+            Note("Advanced AirPods controls use WPods' Bluetooth bridge and signed USB/IP driver. Setup needs administrator rights and may reconnect Bluetooth devices. Turn off WPods' separate sign-in launch in Setup and keep its tray app closed. The dock handles its own startup and monitoring.");
             Note(DockPods.FindEngine(preferences) is { } engine ? "Bridge files: " + engine : "The Bluetooth bridge is not installed.");
             var path = new TextBox { Text = preferences.Engine ?? DockPods.FindEngine(preferences) ?? "", Margin = new Thickness(0, 0, 0, 8) };
             AutomationProperties.SetName(path, "Existing AirPods bridge folder");
