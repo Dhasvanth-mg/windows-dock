@@ -58,6 +58,7 @@ Right-click a favorite and select **Move earlier** or **Move later** to change i
 
 - **Audio switchboard** changes the default output and offers per-app volume and output routing across connected devices. Each mixer row shows the device hosting the audio session. If the app keeps an open stream on an older device, the mixer shows the saved route and prompts you to resume playback or reload the player. Windows routes at the app level.
 - **Audio presets** saves the default output, master volume, and available per-app levels and mute states. Reapply a preset after an absent app opens an audio session.
+- **AirPods** adds battery and wear status, listening modes, press controls, hearing features, microphone models, device monitoring, a mixer and global shortcuts using a headless WPods backend. Open **AirPods > Setup** for its one-time Bluetooth bridge installation. Background monitoring is opt-in and the worker stops when unused. See the [feature map and hardware requirements](docs/airpods-features.md).
 - **Activity inbox** keeps the last three days of observed chat replies, approval requests, and limits. Open it from **Activity** in Coding chats or from Widgets. Mark all read saves your position.
 - **Meetings** reads a local `.ics` export and offers Join and Copy link for supported meeting providers. Create, edit, delete, and export events in the local calendar. Local events appear on Today and in Fern’s planner lookup.
 - **Clipboard and files** shows Windows clipboard history when it is enabled. Pin text, images, or files and drag them into other apps.
