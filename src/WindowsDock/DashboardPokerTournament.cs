@@ -7,13 +7,15 @@ namespace WindowsDock;
 
 public partial class DashboardWindow
 {
-    private void ShowPokerTournament() => ShowPokerTournament(false);
+    private void ShowPokerTournament() => OpenCasinoRoom(CasinoRoom.Tournament);
+    private void ShowPokerTournament(bool fromPoker) => OpenCasinoRoom(CasinoRoom.Tournament);
 
-    private void ShowPokerTournament(bool fromPoker)
+    private FrameworkElement PokerTournamentStage()
     {
-        var (window, content, _) = CreateDockPanel("Hold’em tournament", "Offline · four entrants", 765, 0xE7FC, accent,
-            backAction: fromPoker ? ShowPokerLobby : ShowCasino, backLabel: fromPoker ? "Back to Poker" : "Back to Casino",
-            height: 625, expandable: true);
+        var content = new StackPanel();
+        var window = this;
+        var motion = new CasinoMotion(content);
+        CasinoTableVisual? scene = null;
         var saved = DockPokerTournament.Load();
         var format = new ComboBox { ItemsSource = Enum.GetValues<PokerFormat>(), SelectedItem = saved.Current?.Format ?? PokerFormat.Quick };
         AutomationProperties.SetName(format, "Tournament format");
@@ -32,7 +34,7 @@ public partial class DashboardWindow
         content.Children.Add(setup);
         content.Children.Add(status);
         content.Children.Add(table);
-        content.Children.Add(bracket);
+        content.Children.Add(new Expander { Header = "Tournament bracket", Style = (Style)window.FindResource("AppletSection"), Content = bracket });
         content.Children.Add(new Expander
         {
             Header = "Recent tournaments", Style = (Style)window.FindResource("AppletSection"), Content = results
@@ -41,7 +43,7 @@ public partial class DashboardWindow
         format.SelectionChanged += (_, _) => Describe();
         Describe();
         Render();
-        window.Show();
+        return content;
 
         void Describe()
         {
@@ -53,11 +55,14 @@ public partial class DashboardWindow
 
         void Change(Func<TournamentSave, TournamentSave> edit)
         {
+            if (motion.Busy) return;
             try
             {
+                var before = saved.Current?.Hand is { Poker: { } oldPoker } oldRound ? CasinoFrame.Hand(oldRound, oldPoker) : new CasinoFrame(CasinoGame.Holdem, [], [], []);
                 saved = DockPokerTournament.Update(edit);
                 status.Text = "";
                 Render();
+                if (scene != null) { content.IsEnabled = false; motion.Play(scene, before, DockCasino.Load().Instant, () => content.IsEnabled = true); }
             }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException)
             {
@@ -67,6 +72,7 @@ public partial class DashboardWindow
 
         void Render()
         {
+            motion.Stop();
             table.Children.Clear();
             bracket.Children.Clear();
             results.Children.Clear();
@@ -92,15 +98,21 @@ public partial class DashboardWindow
                     var hand = new StackPanel();
                     var actions = new WrapPanel();
                     PopulatePokerHand(round, poker, hand, actions, (move, amount) =>
-                        Change(current => DockPokerTournament.Play(current, match.Id, poker.Id, poker.Turn, move, amount?.Invoke() ?? 0)));
+                        Change(current => DockPokerTournament.Play(current, match.Id, poker.Id, poker.Turn, move, amount?.Invoke() ?? 0)),
+                        match.PlayerChips, match.RivalChips);
+                    scene = (CasinoTableVisual)hand.Children.OfType<Viewbox>().First().Child;
                     controls.Children.Add(hand);
                     controls.Children.Add(actions);
                 }
                 else
                 {
+                    scene = new CasinoTableVisual(CasinoFrame.Wallet(new CasinoWallet(match.PlayerChips, 0, null, saved.Replays ?? []), CasinoGame.Holdem), CasinoFelt(DockCasino.Load().Theme));
+                    controls.Children.Add(CasinoSceneBox(scene));
                     var result = Text(match.LastResult, 12, AssistantSecondary);
                     result.TextWrapping = TextWrapping.Wrap;
                     controls.Children.Add(result);
+                    if (saved.Replays?.FirstOrDefault()?.Replay != null)
+                        controls.Children.Add(QuietButton("Review last tournament hand", () => ReviewCasinoHand(1, saved.Replays![0].At)));
                     if (match.Active)
                     {
                         var deal = ActionButton("Deal tournament hand", () =>

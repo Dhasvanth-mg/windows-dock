@@ -13,7 +13,7 @@ namespace WindowsDock;
 public partial class DashboardWindow
 {
     private const string ScoresFile = "games.json";
-    private int playGame;
+    private int playGame = 2;
 
     private UIElement PlayPage()
     {
@@ -24,10 +24,6 @@ public partial class DashboardWindow
         best.VerticalAlignment = VerticalAlignment.Center;
         DockPanel.SetDock(best, Dock.Right);
         bar.Children.Add(best);
-        var applets = new WrapPanel { Children = { QuietButton("Poker rooms", ShowPokerLobby) }, Margin = new Thickness(0, 0, 18, 0),
-            VerticalAlignment = VerticalAlignment.Center };
-        DockPanel.SetDock(applets, Dock.Right);
-        bar.Children.Add(applets);
         var stage = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch, Focusable = false };
         bar.Children.Add(Segmented("Game", ["Token snake", "Copycat", "Casino"], playGame, index =>
@@ -47,7 +43,7 @@ public partial class DashboardWindow
             {
                 0 => BestLine(scores.Snake, "token", "tokens"),
                 1 => BestLine(scores.Copycat, "round", "rounds"),
-                _ => "Offline, fictional chips"
+                _ => ""
             };
             stage.Content = playGame switch { 0 => SnakeStage(Record), 1 => CopycatStage(Record), _ => CasinoStage() };
         }

@@ -1,3 +1,4 @@
+using System.Threading;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
@@ -9,35 +10,18 @@ namespace WindowsDock;
 
 public partial class DashboardWindow
 {
-    private void ShowPokerLobby()
+    private void ShowPokerLobby() => OpenCasinoRoom(CasinoRoom.Poker);
+    private void ShowPokerPractice() => OpenCasinoRoom(CasinoRoom.Practice);
+    private void ShowPokerReview() => OpenCasinoRoom(CasinoRoom.Review);
+    private int casinoReviewMode;
+    private DateTimeOffset? casinoReviewAt;
+    private void ReviewCasinoHand(int mode, DateTimeOffset? at = null)
+    { casinoReviewMode = mode; casinoReviewAt = at; ShowPokerReview(); }
+    private FrameworkElement PokerPracticeStage(CancellationToken closed)
     {
-        var (window, content, _) = CreateDockPanel("Poker", "", 550, 0xE7FC, accent, height: 420);
-        var cash = DockCasino.Load();
-        var practice = DockPokerPractice.Load();
-        var tournament = DockPokerTournament.Load().Current;
-        var routes = new (string Name, string Detail, Action Open)[]
-        {
-            ("Cash Hold’em", cash.Round is { Game: CasinoGame.Holdem } ? "Resume your hand" : $"{cash.Balance:#,0.##} chips · heads-up", () => ShowCasino(CasinoGame.Holdem)),
-            ("Tournament", tournament is { Active: true } active ? $"Resume {active.Stage.ToString().ToLowerInvariant()}" : "Four-player bracket · rising blinds", () => ShowPokerTournament(true)),
-            ("Practice", practice.Round != null ? "Resume your practice hand" : "Separate chips · equity calculator", ShowPokerPractice),
-            ("Hand review", "Replay completed hands from all three modes", ShowPokerReview)
-        };
-        foreach (var route in routes)
-        {
-            var button = ActionButton(route.Name, route.Open);
-            button.Content = new StackPanel { Children = { Text(route.Name, 15, AssistantInk, true), Text(route.Detail, 12, AssistantSecondary) } };
-            button.HorizontalContentAlignment = HorizontalAlignment.Left;
-            button.Padding = new Thickness(12, 8, 12, 8);
-            button.Margin = new Thickness(0, 0, 0, 6);
-            content.Children.Add(button);
-        }
-        window.Show();
-    }
-
-    private void ShowPokerPractice()
-    {
-        var (window, content, closed) = CreateDockPanel("Hold’em practice", "Separate fictional chips", 690, 0xE7FC, accent,
-            backAction: ShowPokerLobby, backLabel: "Back to Poker", height: 560, expandable: true);
+        var content = new StackPanel();
+        var motion = new CasinoMotion(content);
+        CasinoTableVisual? scene = null;
         var wallet = DockPokerPractice.Load();
         var setup = new StackPanel();
         var stage = new StackPanel();
@@ -62,31 +46,42 @@ public partial class DashboardWindow
         });
         refill.Click += (_, _) => Save(DockPokerPractice.Refill);
         Render();
-        window.Show();
+        return content;
 
         void Save(Func<CasinoWallet, CasinoWallet> edit)
         {
+            if (motion.Busy) return;
             try
             {
+                var before = CasinoFrame.Wallet(wallet, CasinoGame.Holdem);
                 wallet = DockPokerPractice.Update(edit);
                 status.Text = "";
                 Render();
+                if (scene != null)
+                {
+                    content.IsEnabled = false;
+                    motion.Play(scene, before, DockCasino.Load().Instant, () => content.IsEnabled = true);
+                }
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
             { status.Text = error.Message; }
         }
-
         void Render()
         {
+            motion.Stop();
             stage.Children.Clear();
             var table = new StackPanel { Children = { Text($"{wallet.Balance:#,0} practice chips", 19, AssistantInk, true) } };
             stage.Children.Add(Card(table));
             setup.Visibility = wallet.Round == null ? Visibility.Visible : Visibility.Collapsed;
             if (wallet.Round is not { Poker: { } poker } round)
             {
+                scene = new CasinoTableVisual(CasinoFrame.Wallet(wallet, CasinoGame.Holdem), CasinoFelt(DockCasino.Load().Theme));
+                table.Children.Add(CasinoSceneBox(scene));
                 var result = Text(wallet.History.FirstOrDefault()?.Detail ?? "Play a heads-up hand with a 10-chip big blind.", 12, AssistantSecondary);
                 result.TextWrapping = TextWrapping.Wrap;
                 table.Children.Add(result);
+                if (wallet.History.FirstOrDefault()?.Replay != null)
+                    table.Children.Add(QuietButton("Review this practice hand", () => ReviewCasinoHand(2, wallet.History[0].At)));
                 return;
             }
             table.Children.Add(Text($"{DockCasino.HoldemStreet(round.Point)} · {poker.Pot:#,0} in pot", 14, AssistantInk, true));
@@ -94,6 +89,7 @@ public partial class DashboardWindow
             var choices = new WrapPanel();
             PopulatePokerHand(round, poker, hand, choices, (move, amount) => Save(current =>
                 DockCasino.ContinueHoldem(current, poker.Id, poker.Turn, move, amount?.Invoke() ?? 0)));
+            scene = (CasinoTableVisual)hand.Children.OfType<Viewbox>().First().Child;
             table.Children.Add(hand);
             table.Children.Add(choices);
             var call = DockCasino.HoldemLimits(poker).Call;
@@ -125,29 +121,32 @@ public partial class DashboardWindow
         }
     }
 
-    private void ShowPokerReview()
+    private FrameworkElement PokerReviewStage(CancellationToken closed)
     {
-        var (window, content, _) = CreateDockPanel("Hand review", "", 710, 0xE81C, accent,
-            backAction: ShowPokerLobby, backLabel: "Back to Poker", height: 565, expandable: true);
-        var source = new ComboBox { ItemsSource = new[] { "Cash", "Tournament", "Practice" }, SelectedIndex = 0 };
+        var content = new StackPanel();
+        var window = this;
+        var motion = new CasinoMotion(content);
+        CasinoFrame? priorFrame = null;
+        var source = new ComboBox { ItemsSource = new[] { "Cash", "Tournament", "Practice" }, SelectedIndex = casinoReviewMode };
         var hands = new ComboBox { DisplayMemberPath = nameof(PokerReviewItem.Label) };
         AutomationProperties.SetName(source, "Hand source");
         AutomationProperties.SetName(hands, "Completed hand");
         var body = new StackPanel();
         var navigation = new WrapPanel();
-        var timer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(750) };
+        var timer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher) { Interval = TimeSpan.FromMilliseconds(1000) };
         var step = 0;
         content.Children.Add(Labeled("Mode", source));
         content.Children.Add(Labeled("Hand", hands));
         content.Children.Add(body);
         content.Children.Add(navigation);
-        source.SelectionChanged += (_, _) => Reload();
+        source.SelectionChanged += (_, _) => { casinoReviewMode = source.SelectedIndex; casinoReviewAt = null; priorFrame = null; Reload(); };
         hands.SelectionChanged += (_, _) => { timer.Stop(); step = 0; Render(); };
         timer.Tick += (_, _) => Next();
-        window.IsVisibleChanged += (_, _) => { if (!window.IsVisible) timer.Stop(); };
-        window.Closed += (_, _) => timer.Stop();
+        content.IsVisibleChanged += (_, _) => { if (!content.IsVisible) timer.Stop(); };
+        closed.Register(() => window.Dispatcher.InvokeAsync(() => timer.Stop()));
+        content.Unloaded += (_, _) => timer.Stop();
         Reload();
-        window.Show();
+        return content;
 
         void Reload()
         {
@@ -162,7 +161,8 @@ public partial class DashboardWindow
                     $"{(entry.Rival is { } rival ? DockCasino.Opponent(rival).Name : "Hold’em")} · {entry.Returned - entry.Stake:+#,0.##;-#,0.##;0}",
                     entry)).ToArray();
             hands.ItemsSource = rows;
-            hands.SelectedIndex = rows.Length == 0 ? -1 : 0;
+            var selected = casinoReviewAt.HasValue ? Array.FindIndex(rows, item => item.Entry.At == casinoReviewAt.Value) : 0;
+            hands.SelectedIndex = rows.Length == 0 ? -1 : Math.Max(0, selected);
             Render();
         }
 
@@ -196,14 +196,11 @@ public partial class DashboardWindow
             var last = step == replay.Steps.Length - 1;
             var layout = new StackPanel();
             AddLine(layout, $"{DockCasino.HoldemStreet(frame.BoardCount)} · {frame.Pot:#,0} in pot · {step + 1} of {replay.Steps.Length}", 14, true);
-            var cards = new WrapPanel { Margin = new Thickness(0, 7, 0, 7) };
-            foreach (var card in replay.Player)
-                cards.Children.Add(PokerCard(card));
-            for (var index = 0; index < 5; index++)
-                cards.Children.Add(PokerCard(index < frame.BoardCount ? replay.Board[index] : null, index == 0));
-            layout.Children.Add(cards);
-            if (last && replay.RevealedRival is { } shown)
-                AddLine(layout, $"Rival showdown · {DockCasino.Hand(shown)}", 12, false);
+            var visualFrame = CasinoFrame.Replay(entry, step);
+            var visual = new CasinoTableVisual(visualFrame, CasinoFelt(DockCasino.Load().Theme));
+            layout.Children.Add(CasinoSceneBox(visual));
+            motion.Play(visual, priorFrame, DockCasino.Load().Instant);
+            priorFrame = visualFrame;
             AddLine(layout, frame.Detail, 14, true);
             body.Children.Add(Card(layout));
             AddControl("Restart", () => { timer.Stop(); step = 0; Render(); }, step > 0);

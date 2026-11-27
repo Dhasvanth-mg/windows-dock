@@ -1,5 +1,15 @@
 # Feature tracker
 
+## Redesign the casino and integrate poker
+
+- Status: In progress.
+- Scope: Give the casino a substantial visual and interaction redesign with animated dealing, bets, game outcomes and transitions. Integrate poker and its tournament, practice and review flows into one casino experience while retaining progress and saves. Match the dock's native black UI and keep background resource use low.
+- Acceptance criteria: A coherent casino lobby and shared navigation lead to every existing game and poker mode. Poker uses the same visual table language, balance context and return path as the other games. Existing cash, tournament and training saves remain readable. Card, chip, reel, dice and result animations communicate real game actions, respect reduced motion and stop when their view is hidden or closed. Controls remain responsive and cannot duplicate wagers during transitions. Verify relevant game logic, normal UI entry points, saved progress, animation cleanup and an updated running package. Commit and push milestones using the owner's configured identity.
+- Remaining work: Inspect the current casino and poker flows, implement the unified design and motion system, verify gameplay and lifecycle behavior, and launch the stable updated dock.
+- Implementation: Replaced the text menu and small card rows with an illustrated lobby and shared native table renderer. Added original vector cards, chips, felt, reels, wheels, dice and a tournament trophy. Cash poker, tournament, practice and review now use one casino shell and shared navigation. The expanded casino view is remembered and supports F11, while leaving restores the normal dock size. Dealing, reveal flips, betting chips, reel stops, wheel motion, dice rolls and win bursts use finite WPF animation clocks. Frozen card art and felt are reused, with no casino idle rendering loop. Existing saves and separate bankrolls remain unchanged.
+- Verification so far: The build succeeds without warnings and all 221 tests pass. New tests cover public-card presentation, hidden opponents in folded replays, recorded wheel pockets, real dice and reel results, and keno picks. A Windows workflow fixture passed all poker routes in one window, cash/practice/tournament save isolation, targeted review, duplicate wager protection, animation completion and hide cleanup, and restoration of the normal dock size. Rendered screens were visually inspected and native animation previews were recorded.
+- Remaining verification: Check the final visual refinements and remembered size controls, package and launch the stable release, and verify the installed taskbar entry and startup path.
+
 ## Integrate WPods features without adding an always-running UI
 
 - Status: Integration built, verified and deployed. Physical device validation remains pending.

@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -29,261 +28,157 @@ public partial class DashboardWindow
         (CasinoGame.Holdem, "Texas Hold’em", "♠", "Heads-up no-limit, alternating blinds, four betting streets. Both seats start each hand with up to 100 big blinds.", [])
     ];
 
-    private static readonly SolidColorBrush feltInk = Brush("#F4EFE4");
-    private static readonly SolidColorBrush feltSoft = Brush("#B8F4EFE4");
-    private static readonly SolidColorBrush cardFace = Brush("#F8F2E4");
-    private static readonly SolidColorBrush cardRed = Brush("#B0323C");
-    private static readonly SolidColorBrush cardBlack = Brush("#1E1B19");
-    private static readonly SolidColorBrush cardBack = Brush("#8C3440");
-    private static readonly Regex CardToken = new(@"(10|[A2-9JQK])([♠♥♣♦])", RegexOptions.Compiled);
-
-    private CasinoGame? casinoPick;
     private CasinoGame casinoLast = CasinoGame.Blackjack;
     private string casinoStake = "10";
     private int casinoExtra = -1;
 
-    private void ShowCasino() => ShowCasino(null);
-
-    // The casino lives on the Play page now rather than in a window of its own. Opening it from Poker or Search lands
-    // there with the right table chosen.
-    private void ShowCasino(CasinoGame? initial)
-    {
-        casinoPick = initial;
-        playGame = 2;
-        ShowDockDashboard();
-        ShowPage(DashboardPage.Play);
-    }
-
-    private FrameworkElement CasinoStage()
+    private void ShowCasino() => OpenCasinoRoom(CasinoRoom.Lobby);
+    private void ShowCasino(CasinoGame? initial) => OpenCasinoRoom(initial.HasValue ? CasinoRoom.Table : CasinoRoom.Lobby, initial);
+    private FrameworkElement CasinoGameStage(bool recordsOnly = false)
     {
         var wallet = DockCasino.Load();
-        if (wallet.Round == null && casinoPick is { } picked)
-            casinoLast = picked;
-        casinoPick = null;
         string? bet = null;
         var numbers = "";
         var holds = new HashSet<int>();
         var resetArmed = false;
 
-        var tiles = new StackPanel();
-        var felt = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(18, 14, 18, 16), MinHeight = 210 };
+        var tiles = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var felt = new Border { CornerRadius = new CornerRadius(12), Padding = new Thickness(0), MinHeight = 240 };
         var controls = new StackPanel { Margin = new Thickness(0, 12, 0, 0) };
         var status = Text("", 12, bad);
         status.TextWrapping = TextWrapping.Wrap;
-        status.Margin = new Thickness(0, 6, 0, 0);
         var extraTabs = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 16, 0, 0) };
-        var extra = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
-
-        var right = new StackPanel { Children = { felt, status, controls, extraTabs, extra } };
-        var layout = new Grid();
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(178) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(18) });
-        layout.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        layout.Children.Add(tiles);
-        Grid.SetColumn(right, 2);
-        layout.Children.Add(right);
+        var extra = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+        var layout = new StackPanel();
+        if (!recordsOnly) { layout.Children.Add(tiles); layout.Children.Add(felt); layout.Children.Add(status); layout.Children.Add(controls); }
+        layout.Children.Add(extraTabs);
+        layout.Children.Add(extra);
+        var motion = new CasinoMotion(layout);
+        CasinoTableVisual? scene = null;
+        var renderVersion = 0;
+        var extraTab = casinoExtra;
         Render();
         return layout;
-
-        void Commit(Func<CasinoWallet, CasinoWallet> change)
+        void Commit(Func<CasinoWallet, CasinoWallet> change, int expectedVersion = -1)
         {
+            if (motion.Busy || expectedVersion >= 0 && expectedVersion != renderVersion) return;
             try
             {
-                var previous = wallet.History.FirstOrDefault();
+                var previous = wallet;
                 wallet = DockCasino.Update(change);
                 status.Text = "";
                 holds.Clear();
                 Render();
-                if (!wallet.Instant && !Equals(previous, wallet.History.FirstOrDefault()) && !SystemParameters.HighContrast)
-                    felt.Child?.BeginAnimation(OpacityProperty, new System.Windows.Media.Animation.DoubleAnimation(.35, 1,
-                        new Duration(TimeSpan.FromMilliseconds(220))));
+                casinoRefreshWallet?.Invoke();
+                var changed = previous.Round != wallet.Round || previous.History.FirstOrDefault()?.At != wallet.History.FirstOrDefault()?.At;
+                if (scene != null && changed)
+                {
+                    var target = scene;
+                    controls.IsEnabled = felt.IsEnabled = false;
+                    motion.Play(target, CasinoFrame.Wallet(previous, casinoLast), wallet.Instant, () =>
+                    {
+                        if (scene == target) controls.IsEnabled = felt.IsEnabled = true;
+                    });
+                }
             }
             catch (Exception error) when (error is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException)
-            {
-                status.Text = error.Message;
-            }
+            { status.Text = error.Message; }
         }
-
         void Render()
         {
+            motion.Stop();
+            renderVersion++;
             var round = wallet.Round;
             if (round != null)
                 casinoLast = round.Game;
             var table = CasinoTables.First(item => item.Game == casinoLast);
             if (bet == null || !table.Bets.Contains(bet))
                 bet = table.Bets.FirstOrDefault();
-            RenderTiles(round);
-            RenderFelt(table, round);
-            RenderControls(table, round);
+            if (!recordsOnly) RenderTiles(round);
+            if (!recordsOnly) RenderFelt(table, round);
+            if (!recordsOnly) RenderControls(table, round);
             RenderExtraTabs();
             RenderExtra();
         }
 
-        // One line per table, like a menu down the side. While a hand is being played the other tables wait.
         void RenderTiles(CasinoRound? round)
         {
             tiles.Children.Clear();
-            var heading = Text("Tables", 11, AssistantFaint);
-            heading.Margin = new Thickness(8, 2, 0, 4);
-            tiles.Children.Add(heading);
-            foreach (var table in CasinoTables)
+            var row = new DockPanel();
+            var choose = new ComboBox { ItemsSource = CasinoTables.Select(item => item.Name).ToArray(),
+                SelectedIndex = Array.FindIndex(CasinoTables, item => item.Game == casinoLast), Width = 200, IsEnabled = round == null };
+            AutomationProperties.SetName(choose, "Casino table");
+            choose.SelectionChanged += (_, _) =>
             {
-                var current = table.Game == casinoLast;
-                var locked = round != null && !current;
-                var badge = new Border
-                {
-                    Width = 24, Height = 24, CornerRadius = new CornerRadius(6), Margin = new Thickness(0, 0, 9, 0),
-                    Background = current ? AccentFill : ControlFill,
-                    Child = new TextBlock
-                    {
-                        Text = table.Mark, FontSize = table.Mark.Length > 1 ? 10.5 : 12.5, FontWeight = FontWeights.SemiBold,
-                        Foreground = current ? onInk : AssistantSecondary, HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center
-                    }
-                };
-                var row = new StackPanel { Orientation = Orientation.Horizontal };
-                row.Children.Add(badge);
-                var name = Text(table.Name, 12.5, current ? AssistantInk : AssistantSecondary, current);
-                name.VerticalAlignment = VerticalAlignment.Center;
-                row.Children.Add(name);
-                var tile = PlainButton(row, table.Name, () =>
-                {
-                    if (wallet.Round != null || casinoLast == table.Game)
-                        return;
-                    casinoLast = table.Game;
-                    status.Text = "";
-                    Render();
-                });
-                tile.HorizontalContentAlignment = HorizontalAlignment.Left;
-                tile.Margin = new Thickness(0, 0, 0, 1);
-                tile.Padding = new Thickness(6, 4, 8, 4);
-                tile.IsEnabled = !locked;
-                tile.Opacity = locked ? .45 : 1;
-                if (locked)
-                {
-                    tile.ToolTip = "Finish this hand first";
-                    ToolTipService.SetShowOnDisabled(tile, true);
-                }
-                if (current)
-                {
-                    tile.Background = controlSelected;
-                    AutomationProperties.SetItemStatus(tile, "Selected");
-                }
-                tiles.Children.Add(tile);
-            }
+                if (choose.SelectedIndex < 0 || wallet.Round != null) return;
+                casinoLast = CasinoTables[choose.SelectedIndex].Game;
+                OpenCasinoRoom(CasinoRoom.Table, casinoLast);
+            };
+            DockPanel.SetDock(choose, Dock.Right);
+            row.Children.Add(choose);
+            var rules = Text(CasinoTables.First(item => item.Game == casinoLast).Rules, 12, AssistantSecondary);
+            rules.TextWrapping = TextWrapping.Wrap;
+            rules.Margin = new Thickness(0, 4, 18, 0);
+            row.Children.Add(rules);
+            tiles.Children.Add(row);
         }
-
         void RenderFelt((CasinoGame Game, string Name, string Mark, string Rules, string[] Bets) table, CasinoRound? round)
         {
-            felt.Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : new SolidColorBrush(CasinoFelt(wallet.Theme));
-            felt.BorderBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Brush("#1FFFFFFF");
-            felt.BorderThickness = new Thickness(1);
-            var ink = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : feltInk;
-            var soft = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : feltSoft;
+            var version = renderVersion;
             var body = new StackPanel();
-
-            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
-            var balance = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-            balance.Children.Add(Text($"{wallet.Balance:#,0.##}", 20, ink, true));
-            var chipsWord = Text(" chips", 12, soft);
-            chipsWord.VerticalAlignment = VerticalAlignment.Bottom;
-            chipsWord.Margin = new Thickness(0, 0, 0, 3);
-            balance.Children.Add(chipsWord);
-            DockPanel.SetDock(balance, Dock.Right);
-            top.Children.Add(balance);
-            var title = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
-            title.Children.Add(Text(table.Name, 15, ink, true));
-            var rules = Text(table.Rules, 11.5, soft);
-            rules.TextWrapping = TextWrapping.Wrap;
-            rules.Margin = new Thickness(0, 2, 0, 0);
-            title.Children.Add(rules);
-            top.Children.Add(title);
-            body.Children.Add(top);
-
-            var actions = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-            if (round == null)
+            var actions = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
+            if (round is { Poker: { } poker })
             {
-                if (wallet.History.FirstOrDefault(entry => entry.Game == table.Game) is { } last &&
-                    wallet.History.FirstOrDefault()?.Game == table.Game)
-                {
-                    body.Children.Add(ResultRow(last.Detail, ink));
-                    var net = last.Returned - last.Stake;
-                    var verdict = Text(net > 0 ? $"You won {net:#,0.##} chips" : net < 0 ? $"You lost {-net:#,0.##} chips" : "Your stake came back",
-                        14, SystemParameters.HighContrast ? ink : net > 0 ? good : net < 0 ? bad : ink, true);
-                    verdict.Margin = new Thickness(0, 10, 0, 0);
-                    body.Children.Add(verdict);
-                }
-                else
-                    body.Children.Add(Text("Choose your stake below and place a bet.", 13, soft));
+                var hand = new StackPanel();
+                PopulatePokerHand(round, poker, hand, actions, (move, amount) => Commit(current =>
+                    DockCasino.ContinueHoldem(current, poker.Id, poker.Turn, move, amount?.Invoke() ?? 0), version));
+                scene = (CasinoTableVisual)hand.Children.OfType<Viewbox>().First().Child;
+                body.Children.Add(hand);
             }
             else
             {
-                switch (round.Game)
+                scene = new CasinoTableVisual(CasinoFrame.Wallet(wallet, table.Game, holds, numbers), CasinoFelt(wallet.Theme));
+                scene.HoldToggled += index =>
                 {
-                    case CasinoGame.Blackjack:
-                        body.Children.Add(HandRow("Dealer", [PlayingCard(round.Dealer[0]), PlayingCard(null, faceDown: true)], null, soft));
-                        body.Children.Add(HandRow("You", round.Cards.Select(card => PlayingCard(card)),
-                            DockCasino.BlackjackValue(round.Cards).ToString(CultureInfo.CurrentCulture), soft));
-                        break;
-                    case CasinoGame.ThreeCardPoker:
-                        body.Children.Add(HandRow("Dealer", Enumerable.Range(0, 3).Select(_ => PlayingCard(null, faceDown: true)), null, soft));
-                        body.Children.Add(HandRow("You", round.Cards.Select(card => PlayingCard(card)), null, soft));
-                        break;
-                    case CasinoGame.VideoPoker:
-                        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-                        for (var index = 0; index < round.Cards.Length; index++)
-                            row.Children.Add(HoldCard(round.Cards[index], index, soft));
-                        body.Children.Add(row);
-                        body.Children.Add(Spaced(Text("Click the cards to keep, then draw.", 12, soft), 0, 8));
-                        break;
-                    case CasinoGame.Craps:
-                        body.Children.Add(Text($"The point is {round.Point}", 22, ink, true));
-                        body.Children.Add(Spaced(Text($"Roll it again before a seven. {round.Stake:#,0} chips on the pass line.", 12, soft), 0, 4));
-                        break;
-                    case CasinoGame.Holdem when round.Poker is { } poker:
-                        var hand = new StackPanel();
-                        PopulatePokerHand(round, poker, hand, actions, (move, amount) => Commit(current =>
-                            DockCasino.ContinueHoldem(current, poker.Id, poker.Turn, move, amount?.Invoke() ?? 0)));
-                        foreach (var line in hand.Children.OfType<TextBlock>())
-                            line.Foreground = soft;
-                        body.Children.Add(Spaced(Text($"{DockCasino.HoldemStreet(round.Point)} · {poker.Pot:#,0} chips in the pot", 14, ink, true), 0, 0, 4));
-                        body.Children.Add(hand);
-                        break;
-                    case CasinoGame.Holdem:
-                        body.Children.Add(HandRow("You", round.Cards.Select(card => PlayingCard(card)), null, soft));
-                        body.Children.Add(HandRow("Board", round.Deck.Take(round.Point).Select(card => PlayingCard(card)), null, soft));
-                        break;
-                    default:
-                        body.Children.Add(HandRow("You", round.Cards.Select(card => PlayingCard(card)), null, soft));
-                        break;
-                }
-                var moves = round.Game switch
+                    if (motion.Busy || version != renderVersion) return;
+                    if (!holds.Remove(index)) holds.Add(index);
+                    Render();
+                };
+                body.Children.Add(CasinoSceneBox(scene));
+            }
+            if (round != null && round.Poker == null)
+            {
+                string[] moves = round.Game switch
                 {
-                    CasinoGame.Blackjack => new[] { "Hit", "Stand" },
-                    CasinoGame.Craps => ["Roll"],
+                    CasinoGame.Blackjack => ["Hit", "Stand"], CasinoGame.Craps => ["Roll"],
                     CasinoGame.VideoPoker => ["Draw"],
-                    CasinoGame.Holdem when round.Poker != null => [],
                     CasinoGame.Holdem => [round.Point switch { 0 => "Flop", 3 => "Turn", 4 => "River", _ => "Showdown" }, "Fold"],
                     _ => ["Play", "Fold"]
                 };
                 for (var index = 0; index < moves.Length; index++)
                 {
                     var move = moves[index];
-                    var button = ActionButton(move, () => Commit(current => DockCasino.Continue(current, move, holds.ToHashSet())));
-                    if (index == 0)
-                        MarkPrimary(button, true);
-                    button.Margin = new Thickness(0, 0, 8, 0);
+                    var button = ActionButton(move, () => Commit(current => DockCasino.Continue(current, move, holds.ToHashSet()), version));
+                    MarkPrimary(button, index == 0);
+                    button.Margin = new Thickness(0, 0, 9, 0);
                     actions.Children.Add(button);
                 }
             }
-            if (actions.Children.Count > 0)
-                body.Children.Add(actions);
+            if (actions.Children.Count > 0) body.Children.Add(actions);
+            if (round == null && wallet.History.FirstOrDefault() is { } entry && entry.Game == table.Game)
+            {
+                var result = Text(entry.Detail, 12, AssistantSecondary);
+                result.TextWrapping = TextWrapping.Wrap;
+                result.Margin = new Thickness(0, 8, 0, 0);
+                body.Children.Add(result);
+                if (entry.Replay != null) body.Children.Add(QuietButton("Review this poker hand", () => ReviewCasinoHand(0, entry.At)));
+            }
             felt.Child = body;
         }
-
         void RenderControls((CasinoGame Game, string Name, string Mark, string Rules, string[] Bets) table, CasinoRound? round)
         {
             controls.Children.Clear();
+            var expectedVersion = renderVersion;
             controls.Margin = new Thickness(0, round == null ? 12 : 0, 0, 0);
             if (round != null)
                 return;
@@ -330,7 +225,7 @@ public partial class DashboardWindow
 
             var go = new WrapPanel { Margin = new Thickness(64, 12, 0, 0) };
             var place = ActionButton(table.Game == CasinoGame.Holdem ? "Deal hand" : "Place bet", () => Commit(current =>
-                DockCasino.Begin(current, table.Game, ParseChips(casinoStake), bet ?? "", numbers)));
+                DockCasino.Begin(current, table.Game, ParseChips(casinoStake), bet ?? "", numbers), expectedVersion));
             MarkPrimary(place, true);
             place.Margin = new Thickness(0, 0, 8, 0);
             go.Children.Add(place);
@@ -351,31 +246,15 @@ public partial class DashboardWindow
 
         Button ChipButton(string amount, TextBox custom)
         {
-            var on = casinoStake == amount;
-            var face = new Grid { Width = 34, Height = 34 };
-            face.Children.Add(new Ellipse
-            {
-                Fill = on ? AccentFill : ControlFill, Stroke = on ? AccentFill : AssistantRule, StrokeThickness = 1.5,
-                StrokeDashArray = on ? null : new DoubleCollection { 2, 2 }
-            });
-            face.Children.Add(new TextBlock
-            {
-                Text = amount, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = on ? onInk : AssistantInk,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
-            });
-            var chip = PlainButton(face, $"Stake {amount} chips", () =>
-            {
-                casinoStake = amount;
-                custom.Text = amount;
-                Render();
-            });
+            var selected = casinoStake == amount;
+            var face = new CasinoChipVisual(ParseChips(amount)) { Width = 43, Height = 43 };
+            var chip = PlainButton(face, $"Stake {amount} chips", () => { casinoStake = amount; custom.Text = amount; Render(); });
             chip.Padding = new Thickness(0);
             chip.Margin = new Thickness(0, 0, 6, 0);
-            if (on)
-                AutomationProperties.SetItemStatus(chip, "Selected");
+            chip.Opacity = selected ? 1 : .65;
+            if (selected) AutomationProperties.SetItemStatus(chip, "Selected");
             return chip;
         }
-
         FrameworkElement Row(string label, FrameworkElement control)
         {
             var row = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
@@ -389,76 +268,6 @@ public partial class DashboardWindow
             return row;
         }
 
-        FrameworkElement HandRow(string label, IEnumerable<FrameworkElement> cards, string? total, Brush soft)
-        {
-            var row = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var caption = new StackPanel { Width = 58, VerticalAlignment = VerticalAlignment.Center };
-            caption.Children.Add(Text(label, 12, soft));
-            if (total != null)
-                caption.Children.Add(Text(total, 18, SystemParameters.HighContrast ? SystemColors.WindowTextBrush : feltInk, true));
-            row.Children.Add(caption);
-            var hand = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var card in cards)
-                hand.Children.Add(card);
-            row.Children.Add(hand);
-            return row;
-        }
-
-        FrameworkElement HoldCard(int card, int index, Brush soft)
-        {
-            var held = holds.Contains(index);
-            var stack = new StackPanel();
-            var face = PlayingCard(card);
-            face.Margin = new Thickness(0, held ? 0 : 8, 6, held ? 8 : 0);
-            stack.Children.Add(face);
-            var tag = Text(held ? "HELD" : " ", 10, held ? AccentFill : soft, true);
-            tag.HorizontalAlignment = HorizontalAlignment.Center;
-            tag.Margin = new Thickness(0, 0, 6, 0);
-            stack.Children.Add(tag);
-            var button = PlainButton(stack, $"{(held ? "Release" : "Hold")} {DockCasino.Card(card)}", () =>
-            {
-                if (!holds.Remove(index))
-                    holds.Add(index);
-                Render();
-            });
-            button.Padding = new Thickness(0);
-            button.Margin = new Thickness(0);
-            if (held)
-                AutomationProperties.SetItemStatus(button, "Held");
-            return button;
-        }
-
-        // The finished hand, with any cards in the result drawn as cards and the rest left as words.
-        FrameworkElement ResultRow(string detail, Brush ink)
-        {
-            var row = new WrapPanel();
-            var at = 0;
-            foreach (Match match in CardToken.Matches(detail))
-            {
-                AddWords(detail[at..match.Index]);
-                var rank = Array.IndexOf("A 2 3 4 5 6 7 8 9 10 J Q K".Split(' '), match.Groups[1].Value);
-                var suit = "♠♥♣♦".IndexOf(match.Groups[2].Value[0]);
-                var card = PlayingCard(suit * 13 + rank, small: true);
-                card.Margin = new Thickness(0, 2, 4, 2);
-                row.Children.Add(card);
-                at = match.Index + match.Length;
-            }
-            AddWords(detail[at..]);
-            return row;
-
-            void AddWords(string words)
-            {
-                words = words.Trim();
-                if (words.Length == 0)
-                    return;
-                var text = Text(words, 13.5, ink);
-                text.VerticalAlignment = VerticalAlignment.Center;
-                text.Margin = new Thickness(0, 0, 8, 0);
-                text.TextWrapping = TextWrapping.Wrap;
-                row.Children.Add(text);
-            }
-        }
-
         // Statistics, history and settings sit behind three small words under the table instead of folded sections.
         void RenderExtraTabs()
         {
@@ -467,10 +276,10 @@ public partial class DashboardWindow
             for (var index = 0; index < names.Length; index++)
             {
                 var tab = index;
-                var on = casinoExtra == tab;
+                var on = extraTab == tab;
                 var button = QuietButton(names[tab], () =>
                 {
-                    casinoExtra = casinoExtra == tab ? -1 : tab;
+                    extraTab = extraTab == tab ? -1 : tab;
                     resetArmed = false;
                     RenderExtraTabs();
                     RenderExtra();
@@ -489,7 +298,7 @@ public partial class DashboardWindow
         void RenderExtra()
         {
             extra.Children.Clear();
-            switch (casinoExtra)
+            switch (extraTab)
             {
                 case 0: RenderStatistics(); break;
                 case 1: RenderHistory(); break;
@@ -552,6 +361,7 @@ public partial class DashboardWindow
                 toggle.Margin = new Thickness(0, -2, 0, 2);
                 toggle.Click += (_, _) =>
                 {
+                    if (entry.Replay != null) { ReviewCasinoHand(0, entry.At); return; }
                     var open = transcript.Visibility != Visibility.Visible;
                     transcript.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
                     toggle.Content = open ? "Hide the replay" : "Replay this hand";
@@ -592,7 +402,7 @@ public partial class DashboardWindow
             var instant = Switch("Reveal results instantly", wallet.Instant);
             instant.Checked += (_, _) => Commit(current => current with { Instant = true });
             instant.Unchecked += (_, _) => Commit(current => current with { Instant = false });
-            extra.Children.Add(SettingRow("Reveal results instantly", "Skips the short fade on each result.", instant));
+            extra.Children.Add(SettingRow("Reveal results instantly", "Skips dealing, wheel, reel and payout motion. Windows animation settings are also respected.", instant));
             var bonus = ActionButton("Claim", () => Commit(current => DockCasino.Claim(current, DateOnly.FromDateTime(DateTime.Now))));
             extra.Children.Add(SettingRow("Daily 100 chips", "Once a day.", bonus));
 
@@ -629,82 +439,26 @@ public partial class DashboardWindow
     /// <summary>A playing card: face up with its rank and suit, face down, or an empty place still to be dealt.</summary>
     private Border PlayingCard(int? card, bool faceDown = false, bool small = false)
     {
-        var width = small ? 28 : 46;
-        var height = small ? 38 : 64;
-        var border = new Border
-        {
-            Width = width, Height = height, CornerRadius = new CornerRadius(small ? 4 : 6), Margin = new Thickness(0, 0, 6, 0),
-            BorderThickness = new Thickness(1), SnapsToDevicePixels = true
-        };
-        if (SystemParameters.HighContrast)
-        {
-            border.Background = SystemColors.WindowBrush;
-            border.BorderBrush = SystemColors.WindowTextBrush;
-            if (card is { } plain)
-                border.Child = new TextBlock { Text = DockCasino.Card(plain), Foreground = SystemColors.WindowTextBrush,
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
-            return border;
-        }
-        if (faceDown)
-        {
-            border.Background = cardBack;
-            border.BorderBrush = Brush("#33FFFFFF");
-            border.Child = new Border
-            {
-                Margin = new Thickness(3), CornerRadius = new CornerRadius(4), BorderThickness = new Thickness(1),
-                BorderBrush = Brush("#55F8F2E4"),
-                Child = new TextBlock { Text = "◆", FontSize = small ? 9 : 13, Foreground = Brush("#66F8F2E4"),
-                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
-            };
-            AutomationProperties.SetName(border, "Face-down card");
-            return border;
-        }
-        if (card is not { } value)
-        {
-            border.Background = Brush("#14FFFFFF");
-            border.BorderBrush = Brush("#26FFFFFF");
-            AutomationProperties.SetName(border, "Card still to come");
-            return border;
-        }
-        var rank = "A 2 3 4 5 6 7 8 9 10 J Q K".Split(' ')[value % 13];
-        var suit = "♠♥♣♦"[(value % 52) / 13];
-        var ink = suit is '♥' or '♦' ? cardRed : cardBlack;
-        border.Background = cardFace;
-        border.BorderBrush = Brush("#40000000");
-        var face = new Grid();
-        face.Children.Add(new TextBlock
-        {
-            Text = rank, FontSize = small ? 10.5 : 13, FontWeight = FontWeights.Bold, Foreground = ink,
-            Margin = new Thickness(small ? 3 : 5, small ? 1 : 3, 0, 0), HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Top
-        });
-        face.Children.Add(new TextBlock
-        {
-            Text = suit.ToString(), FontSize = small ? 14 : 24, Foreground = ink,
-            HorizontalAlignment = small ? HorizontalAlignment.Right : HorizontalAlignment.Center,
-            VerticalAlignment = small ? VerticalAlignment.Bottom : VerticalAlignment.Center,
-            Margin = small ? new Thickness(0, 0, 3, 0) : new Thickness(0, 10, 0, 0)
-        });
-        border.Child = face;
-        AutomationProperties.SetName(border, DockCasino.Card(value));
-        return border;
+        var face = new Border { Width = small ? 34 : 60, Height = small ? 47 : 83, Margin = new Thickness(0, 0, 7, 0),
+            Child = new CasinoCardVisual(card, faceDown) };
+        AutomationProperties.SetName(face, faceDown ? "Face-down card" : card.HasValue ? DockCasino.Card(card.Value) : "Card still to come");
+        return face;
     }
 
+    private static Viewbox CasinoSceneBox(CasinoTableVisual scene) => new() { Child = scene, Stretch = Stretch.Uniform,
+        StretchDirection = StretchDirection.DownOnly, HorizontalAlignment = HorizontalAlignment.Center, MaxHeight = 400 };
     private void PopulatePokerHand(CasinoRound round, HoldemHand poker, StackPanel hand, WrapPanel choices,
-        Action<HoldemMove, Func<decimal>?> move)
+        Action<HoldemMove, Func<decimal>?> move, decimal? playerStack = null, decimal? rivalStack = null)
     {
-        var opponent = DockCasino.Opponent(poker.Rival).Name;
         var limits = DockCasino.HoldemLimits(poker);
-        hand.Children.Add(Text($"{opponent} · {poker.Stack - poker.PlayerTotal:#,0} effective chips behind · " +
-            (poker.PlayerOnButton ? "You have the button" : $"{opponent} has the button"), 11, AssistantSecondary));
-        var cards = new WrapPanel { Margin = new Thickness(0, 8, 0, 5) };
-        foreach (var card in round.Cards)
-            cards.Children.Add(PokerCard(card));
-        for (var index = 0; index < 5; index++)
-            cards.Children.Add(PokerCard(index < round.Point ? round.Deck[index] : null, index == 0));
-        hand.Children.Add(cards);
-        foreach (var detail in poker.Moves.TakeLast(2))
-            hand.Children.Add(Text(detail, 12, AssistantSecondary));
+        var frame = CasinoFrame.Hand(round, poker);
+        if (playerStack.HasValue) frame = frame with { PlayerStack = playerStack };
+        if (rivalStack.HasValue) frame = frame with { RivalStack = rivalStack };
+        hand.Children.Add(CasinoSceneBox(new CasinoTableVisual(frame, CasinoFelt(DockCasino.Load().Theme))));
+        var last = Text(poker.Moves.LastOrDefault() ?? "Your turn", 12, AssistantSecondary);
+        last.TextWrapping = TextWrapping.Wrap;
+        last.Margin = new Thickness(0, 6, 0, 0);
+        hand.Children.Add(last);
         var call = limits.Call == 0 ? "Check" : $"Call {limits.Call:#,0}";
         var first = ActionButton(call, () => move(limits.Call == 0 ? HoldemMove.Check : HoldemMove.Call, null));
         MarkPrimary(first, true);
@@ -758,7 +512,7 @@ public partial class DashboardWindow
 
     private static Color CasinoFelt(string theme) => theme switch
     {
-        "Midnight" => Color.FromRgb(22, 30, 40),
+        "Midnight" => Color.FromRgb(16, 36, 28),
         "Las Vegas" => Color.FromRgb(70, 30, 28),
         "Monte Carlo" => Color.FromRgb(20, 58, 44),
         "Neon" => Color.FromRgb(48, 28, 66),
