@@ -1,5 +1,13 @@
 # Feature tracker
 
+## Integrate WPods features without adding an always-running UI
+
+- Status: In progress. Reviewing the upstream feature set and transport requirements.
+- Scope: First commit and push the current checkout, then integrate the features of `https://github.com/FPNDev/wpods` into the dock. Preserve the native taskbar, existing audio controls and saved data. Keep new monitoring, processing and device UI lightweight.
+- Acceptance criteria: Record a pinned upstream feature inventory, provide dock access to supported AirPods connection, battery, listening, microphone, accessibility, automation and audio features, and distinguish unsupported hardware from failed commands. Keep expensive audio models and capture pipelines inactive unless enabled and in use. Avoid adding a permanently running browser UI. Verify protocol handling, settings persistence, lifecycle and idle resource use, build the application, and commit and push the resulting work under the owner's configured identity.
+- Initial findings: The checkout has the previous taskbar visibility change and its investigation notes uncommitted. WPods is a C# project with an extended AirPods feature set and separate background and audio components. Its advanced microphone support depends on more than ordinary Windows Bluetooth APIs.
+- Remaining work: Push the existing checkout, inspect the upstream implementation and license, integrate its device capabilities and settings into the dock, and verify features and performance with clear hardware limitations.
+
 ## Build the seven coding, canvas, and project increments
 
 - Status: Built, verified and deployed. Startup points to the verified release.
@@ -1058,3 +1066,49 @@
 - Verification: The bundled skill validator passed, and all four palette rows match the source exactly.
 - Limitations: Automatic selection and generated frontend output have yet to be tested in a fresh Codex session.
 - Remaining work: None for installation.
+
+## Weyv taskbar behavior investigation
+
+- Status: Verified by static inspection of the supplied installer.
+- Scope: Inspect Weyv Setup 1.1.1 and compare its taskbar behavior with Windows Dock.
+- Acceptance criteria: Identify what Weyv changes and explain how the Windows taskbar stays visible, with evidence.
+- Outcome: Extracted the Electron app from the NSIS installer. The shipped `scene-window.js` calls `attachBehindIcons`, and `win32.js` parents the wallpaper scene into Explorer's `Progman` or `WorkerW` desktop layer. The ordinary windowed layout also uses the display work area. Windows Dock instead embeds its controls in the Explorer taskbar and anchors the dashboard above it.
+- Verification: Inspected the packaged JavaScript and the Windows Dock positioning and taskbar hold code. Weyv was not run.
+- Remaining work: None for the installer investigation.
+
+### Keep the dock visible with the dashboard open
+
+- Status: Built and tested. Live Explorer verification pending.
+- Scope: Keep the dock visible while the Windows Dock dashboard is open.
+- Acceptance criteria: Opening the dashboard leaves the dock visible and usable.
+- Implementation: Send the panel visibility signal as soon as the dashboard becomes visible. If Explorer's bottom taskbar is already up, use the existing Explorer hold. If it is already hidden, use the existing temporary auto-hide fallback and restore auto-hide when the panel closes.
+- Verification: Native x64 Release build succeeded, all 169 managed tests passed, and the edited files passed the diff whitespace check.
+- Limitations: The fallback can temporarily change the display work area. The running dock session still uses its existing build.
+- Remaining work: Verify the hidden and revealed cases with the updated native dock running in Explorer.
+
+### Weyv feature comparison
+
+- Status: Static comparison completed.
+- Scope: Compare the supplied Weyv build with Windows Dock and identify feature gaps.
+- Acceptance criteria: Identify concrete gaps and distinguish them from existing equivalents and unverified behavior.
+- Outcome: Weyv adds a raw audio visualizer, desktop and monitor-spanning scenes, independently placed media and lyrics widgets, fullscreen stage and screen saver modes, automatic layout switching by app or schedule, and fullscreen performance controls. Windows Dock already has media sessions, artwork, a mixer, line-synced lyrics, saved Deskspaces, and a static wallpaper picker.
+- Verification: Compared the Weyv 1.1.1 packaged dashboard and main-process modules with Windows Dock source and README. Feature availability by license and live behavior were not tested.
+- Remaining work: No implementation requested. The prior taskbar visibility change still needs a live Explorer check.
+
+### Repository features file review
+
+- Status: Document review complete.
+- Scope: Review the repository's features.md for missing features.
+- Acceptance criteria: Locate the file and report the status it records.
+- Outcome: No file named `features.md` was found in the checkout or reachable Git history. The remaining-work review and older inventory are in this tracker. The roadmap lists milestones without completion states.
+- Verification: Checked the working tree, tracked paths, and reachable commits by filename and read the tracker and roadmap. This was a document review.
+- Remaining work: None for the document review.
+
+### Merge poker with the rest of the casino
+
+- Status: Planned.
+- Scope: Integrate poker with the other casino games in a single Casino experience.
+- Acceptance criteria: Poker is accessible from the same Casino entry point as the other games, and existing poker progress and saves remain usable.
+- Remaining work: Review the current Casino and Poker entry points, integrate them, and verify navigation and save compatibility.
+- Outcome: Added to the backlog for this request.
+- Verification: Tracker entry only.

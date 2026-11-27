@@ -146,12 +146,24 @@ namespace
     public:
         ~TaskbarVisibility() { Hold(false); }
 
-        void Hold(bool visible)
+        void Hold(bool visible, bool explorerCanHold = false)
         {
             APPBARDATA bar{sizeof(APPBARDATA)};
             bar.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
             if (!bar.hWnd)
                 return;
+            // The Explorer hook can keep a revealed bar in place, but cannot reveal a hidden one.
+            // Keep the fallback active until the panel closes, even after the bar becomes visible.
+            if (visible && !held && explorerCanHold)
+            {
+                RECT bounds{};
+                MONITORINFO monitor{sizeof(monitor)};
+                if (GetWindowRect(bar.hWnd, &bounds) &&
+                    GetMonitorInfoW(MonitorFromWindow(bar.hWnd, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                    bounds.bottom <= monitor.rcMonitor.bottom &&
+                    bounds.top > (monitor.rcMonitor.top + monitor.rcMonitor.bottom) / 2)
+                    return;
+            }
             const auto state = SHAppBarMessage(ABM_GETSTATE, &bar);
             if (visible && !held && (state & ABS_AUTOHIDE))
             {
@@ -402,11 +414,9 @@ namespace
             }
             if (result == WAIT_OBJECT_0 + ARRAYSIZE(signals) - 2)
             {
-                // Explorer holds the taskbar up itself when it can (see TaskbarHold), which leaves the work area and
-                // maximised windows alone. Only when it could not does auto-hide get switched off instead.
                 const bool showing = dashboardProcess && WaitForSingleObject(session.panelVisible.get(), 0) == WAIT_OBJECT_0;
                 const bool heldInExplorer = WaitForSingleObject(session.taskbarHeld.get(), 0) == WAIT_OBJECT_0;
-                visibility.Hold(showing && !heldInExplorer);
+                visibility.Hold(showing, heldInExplorer);
                 continue;
             }
             if (result >= WAIT_OBJECT_0 + 2 && result < WAIT_OBJECT_0 + 2 + ARRAYSIZE(panels))

@@ -112,11 +112,11 @@ public partial class DashboardWindow : Window
                 dashboardOpen = true;
             idleExit.Stop();
             lastReveal = Environment.TickCount64;
+            ReportDockVisibility(true);
             Dispatcher.InvokeAsync(() =>
             {
                 if (closed || !IsVisible)
                     return;
-                ReportDockVisibility(true);
                 UpdateDashboard();
                 if (agentGrid != null)
                     _ = RefreshAgentsAsync();
