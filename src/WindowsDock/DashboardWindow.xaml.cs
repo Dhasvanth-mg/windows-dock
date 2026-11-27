@@ -56,6 +56,7 @@ public partial class DashboardWindow : Window
         this.controllerPid = controllerPid;
         this.releaseWhenIdle = releaseWhenIdle;
         this.trayMode = trayMode;
+        InitializePods();
         idleExit.Tick += (_, _) =>
         {
             idleExit.Stop();

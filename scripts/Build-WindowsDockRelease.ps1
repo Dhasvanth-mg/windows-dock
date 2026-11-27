@@ -34,6 +34,12 @@ $publish = @('publish', (Join-Path $repo 'src\WindowsDock'), '-c', 'Release', '-
 & dotnet @publish
 if ($LASTEXITCODE -ne 0) { throw 'Could not publish the Windows Dock dashboard.' }
 
+# The headless AirPods executable shares the dashboard's self-contained runtime files.
+$podsPublish = @('publish', (Join-Path $repo 'src\WindowsDock.PodsHost'), '-c', 'Release', '-r', 'win-x64', '--self-contained',
+    '-p:PublishReadyToRun=true', '--artifacts-path', (Join-Path $directory 'pods-managed'), '-o', $payload)
+& dotnet @podsPublish
+if ($LASTEXITCODE -ne 0) { throw 'Could not publish the AirPods backend.' }
+
 foreach ($file in 'NativeTaskbar.exe', 'NativeTaskbar.Xaml.dll') {
     Copy-Item -LiteralPath (Join-Path (Join-Path $native 'Release') $file) -Destination $payload
 }

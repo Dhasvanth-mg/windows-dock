@@ -255,6 +255,7 @@ public partial class DashboardWindow
             case "calculator": BuildCalculator(content); break;
             case "wifi": BuildWireless(content, Windows.Devices.Radios.RadioKind.WiFi, cancellation); break;
             case "bluetooth": BuildWireless(content, Windows.Devices.Radios.RadioKind.Bluetooth, cancellation); break;
+            case "airpods": BuildPods(content, cancellation); break;
             case "favorites": BuildPinnedFavorites(content); break;
             case "voice": BuildVoiceMemos(window, content, cancellation); break;
             case "file-search": BuildFileSearch(window, content, cancellation); break;
@@ -313,6 +314,7 @@ public partial class DashboardWindow
         new("Calculator", "Calculate, convert, and save results", "calc math percentages units data bytes bandwidth history favorites", 0xE8EF, accent, ShowCalculator, "calculator"),
         new("Wi-Fi networks", "Signal, saved networks, and connection", "wifi wireless connections", 0xE701, accent, ShowWifiWidget, "wifi"),
         new("Bluetooth devices", "Paired devices and radio controls", "bluetooth pairing headphones", 0xE702, accent, ShowBluetoothWidget, "bluetooth"),
+        new("AirPods", "Battery, noise control, mic, mixer and shortcuts", "wpods earbuds headphones anc transparency adaptive hearing aid bluetooth", 0xE7F6, accent, ShowPodsWidget, "airpods"),
         new("Favorites", "Files, links, workspaces, and shortcuts", "favorites bookmarks pin", 0xE734, accent, ShowFavoritesWidget, "favorites"),
         new("Voice memos", "Record, play, and transcribe", "microphone audio speech dictation recording", 0xE720, accent, ShowVoiceMemos, "voice"),
         new("File library", "Upload and search documents and images", "files search uploads index documents image ocr", 0xE721, accent, ShowFileSearch, "file-search"),

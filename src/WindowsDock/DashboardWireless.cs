@@ -29,6 +29,7 @@ public partial class DashboardWindow
         var wifi = kind == RadioKind.WiFi;
         var name = DockRadios.Label(kind);
         var settings = wifi ? "ms-settings:network-wifi" : "ms-settings:bluetooth";
+        if (!wifi) content.Children.Add(ActionButton("AirPods controls", ShowPodsWidget));
         var controls = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         var state = Text("", 12, AssistantSecondary);
         var status = Text("", 12, AssistantSecondary);
