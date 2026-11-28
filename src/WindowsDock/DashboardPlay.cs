@@ -14,7 +14,7 @@ namespace WindowsDock;
 public partial class DashboardWindow
 {
     private const string ScoresFile = "games.json";
-    private int playGame = 2;
+    private int playGame = Math.Clamp(DockData.Read<int?>("play-game.json") ?? 2, 0, 7);
 
     private UIElement PlayPage()
     {
@@ -27,9 +27,10 @@ public partial class DashboardWindow
         bar.Children.Add(best);
         var stage = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch, Focusable = false };
-        bar.Children.Add(Segmented("Game", ["Token snake", "Copycat", "Casino", "Pool"], playGame, index =>
+        bar.Children.Add(Segmented("Game", ["Token snake", "Copycat", "Casino", "Pool", "Minesweeper", "Solitaire", "Chess", "Reversi"], playGame, index =>
         {
             playGame = index;
+            SaveClassic("play-game.json", index);
             Mount();
         }));
         DockPanel.SetDock(bar, Dock.Top);
@@ -46,7 +47,7 @@ public partial class DashboardWindow
                 1 => BestLine(scores.Copycat, "round", "rounds"),
                 _ => ""
             };
-            stage.Content = playGame switch { 0 => SnakeStage(Record), 1 => CopycatStage(Record), 3 => PoolStage(), _ => CasinoStage() };
+            stage.Content = playGame switch { 0 => SnakeStage(Record), 1 => CopycatStage(Record), 3 => PoolStage(), 4 => MinesStage(), 5 => SolitaireStage(), 6 => ChessStage(), 7 => ReversiStage(), _ => CasinoStage() };
         }
 
         static string BestLine(int value, string one, string many) =>

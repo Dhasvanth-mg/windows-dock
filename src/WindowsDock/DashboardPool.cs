@@ -187,7 +187,7 @@ public partial class DashboardWindow
     private static bool PoolOwnsWheel(DependencyObject target)
     {
         for (DependencyObject? item = target; item != null; item = item is Visual visual ? VisualTreeHelper.GetParent(visual) : LogicalTreeHelper.GetParent(item))
-            if (item is PoolTableVisual) return true;
+            if (item is PoolTableVisual or ClassicCanvas) return true;
         return false;
     }
 }

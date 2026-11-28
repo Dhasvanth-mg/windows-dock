@@ -144,6 +144,14 @@ public sealed class ChessGameTests
 public sealed class ReversiGameTests
 {
     [Fact]
+    public void APlayerWithoutAMovePassesAndTheOtherCanFinishTheBoard()
+    {
+        var state = new ReversiState { Board = Enumerable.Repeat(1, 64).ToArray() }; state.Board[0] = state.Board[7] = 0; state.Board[1] = state.Board[6] = -1;
+        var game = new ReversiGame(new(state, [])); Assert.True(game.Play(0)); Assert.Equal(1, game.State.Player); Assert.Contains("White passes", game.State.Message); Assert.False(game.Ended);
+        Assert.True(game.Play(7)); Assert.True(game.Ended); Assert.Equal(1, game.Winner);
+    }
+
+    [Fact]
     public void OpeningMovesFlipOnlyBracketsAndUndoRestoresTheBoard()
     {
         var game = new ReversiGame(); Assert.Equal(new[] { 19, 26, 37, 44 }, ReversiGame.Legal(game.State, 1));
