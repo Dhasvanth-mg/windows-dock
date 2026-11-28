@@ -23,6 +23,7 @@ public partial class DashboardWindow : Window
     private readonly int controllerPid;
     private readonly bool releaseWhenIdle;
     private readonly bool trayMode;
+    private readonly DockClipboardMonitor? clipboardMonitor;
     private readonly DispatcherTimer idleExit = new() { Interval = TimeSpan.FromSeconds(20) };
     private static SolidColorBrush subdued => AssistantSecondary;
     private static SolidColorBrush muted => AssistantFaint;
@@ -56,6 +57,7 @@ public partial class DashboardWindow : Window
         this.controllerPid = controllerPid;
         this.releaseWhenIdle = releaseWhenIdle;
         this.trayMode = trayMode;
+        if (controllerPid == 0 && DockData.RootOverride == null) clipboardMonitor = DockClipboardMonitor.Start();
         InitializePods();
         idleExit.Tick += (_, _) =>
         {
@@ -197,6 +199,7 @@ public partial class DashboardWindow : Window
         };
         Closed += (_, _) =>
         {
+            clipboardMonitor?.Dispose();
             closed = true;
             ReportDockVisibility(false);
             ticker.Stop();

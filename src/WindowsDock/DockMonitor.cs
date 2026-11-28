@@ -20,6 +20,7 @@ internal static class DockMonitor
 
         using (stop)
         {
+            using var clipboard = DockClipboardMonitor.Start();
             var focusFile = DockData.FilePath("focus.json");
             var alarmFile = DockData.FilePath(DockAlarms.FileName);
             var nextScan = DateTime.UtcNow;

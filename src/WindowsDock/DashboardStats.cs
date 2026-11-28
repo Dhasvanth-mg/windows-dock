@@ -29,7 +29,9 @@ public partial class DashboardWindow
         {
             AccentButton("Deskspace", 0xE8B7, AccentFill, ShowDeskspaces),
             AccentButton("Projects", 0xE8B7, AccentFill, ShowProjects),
-            AccentButton("Project canvases", 0xE7C3, AccentFill, ShowProjectCanvases)
+            AccentButton("Project canvases", 0xE7C3, AccentFill, ShowProjectCanvases),
+            AccentButton("Document shelf", 0xE8B7, AccentFill, ShowDocumentShelf),
+            AccentButton("Clipboard history", 0xE77F, AccentFill, ShowClipboardWidget)
         } };
         DockPanel.SetDock(shortcuts, Dock.Top);
         desk.Children.Add(shortcuts);

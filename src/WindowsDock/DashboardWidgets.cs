@@ -245,6 +245,7 @@ public partial class DashboardWindow
             case "audio-presets": BuildPinnedAudioPresets(content); break;
             case "meetings": BuildPinnedMeetings(window, content, cancellation); break;
             case "clipboard": BuildPinnedClipboard(content, cancellation); break;
+            case "document-shelf": BuildClipboardHub(window, content, cancellation, true); break;
             case "github": BuildPinnedGitHub(content, cancellation); break;
             case "workspaces": BuildPinnedWorkspaces(window, content); break;
             case "downloads": BuildPinnedDownloads(window, content, cancellation); break;
@@ -302,7 +303,8 @@ public partial class DashboardWindow
             0xE767, purple, ShowAudioWidget, "audio", Wide: true),
         new("Audio presets", "Save and recall mixes", "headphones speaker mixer audio output", 0xE9E9, purple, ShowAudioPresets, "audio-presets"),
         new("Meetings", "Calendar events and calls", "calendar schedule join events", 0xE787, accent, ShowMeetingWidget, "meetings"),
-        new("Clipboard and files", "Pinned and recent items", "shelf snippets paste screenshots", 0xE77F, green, ShowClipboardWidget, "clipboard"),
+        new("Clipboard history", "Text, images, files and raw formats", "shelf snippets paste screenshots copied export raw", 0xE77F, green, ShowClipboardWidget, "clipboard"),
+        new("Document shelf", "Keep documents and copied files", "pdf images store documents shelf uploads", 0xE8B7, accent, ShowDocumentShelf, "document-shelf"),
         new("GitHub checks", "Builds and reviews", "CI pull requests review build", 0xE73E, purple, ShowGitHubWidget, "github"),
         new("Workspace shortcuts", "Open a project setup", "projects launch folder editor", 0xE8B7, amber, ShowWorkspaceWidget, "workspaces"),
         new("Downloads", "Files and transfers", "queue transfers files", 0xE896, accent, ShowDownloadWidget, "downloads"),

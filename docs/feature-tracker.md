@@ -1,11 +1,30 @@
 # Feature tracker
 
+## Pool with scroll-wheel shot power
+
+- Status: Queued with the game animation work.
+- Scope: Add a playable pool game to Play, using mouse aiming and the wheel to adjust shot strength. Integrate it with the existing game navigation and native visual style.
+- Follow-up scope: Include a cue-ball projection guide with a ghost ball at first contact and short projected cue/object-ball paths. Keep projections legible and inexpensive while aiming, with an option to hide them.
+- Mode expansion: Add an offline computer opponent and multiplayer. Implement the shared rules and AI independently while clarifying whether multiplayer should use one PC, separate PCs/private rooms, or both. Do not label local hot-seat play as verified online play.
+- Acceptance criteria: Balls roll, collide and enter pockets consistently, aiming and power are clear, the wheel changes shot power without scrolling the dashboard, shots cannot overlap while balls move, and resetting or leaving cleans up simulation work. Provide usable keyboard alternatives and verify physics and input routing.
+- Remaining work: Implement the pool model, table renderer, controls and game flow after the clipboard/shelf work, then test and deploy it with the rest of the update.
+
+## Finish game animations and plan the next additions
+
+- Status: Queued after the clipboard and document shelf implementation.
+- Scope: Audit the other existing games and add missing action and outcome animations. Plan additional games and useful dock features, without treating those ideas as approved implementations.
+- Acceptance criteria: List the existing game surfaces and verify their animation coverage, add meaningful finite effects where missing, respect reduced motion and stop hidden animations, verify gameplay and lifecycle behavior, and provide a concrete shortlist of games and utility features in chat.
+- Remaining work: Complete the clipboard/shelf work, audit game motion, implement and verify gaps, and write the shortlist.
+
 ## Clipboard history, raw formats and a document shelf
 
-- Status: In progress.
+- Status: Built and verified. Stable package deployment is in progress.
 - Scope: Add persistent clipboard history, previews and export for copied images, PDFs and other supported content, inspection of the raw clipboard formats, and a dock-owned document shelf for saved items. Preserve the ongoing taskbar verification request.
 - Acceptance criteria: Capture supported clipboard changes without freezing the shell, browse and restore history, save copied images or file/document data to a chosen location, inspect text and raw format information, and save/import/open/remove items in a persistent document shelf. Support content limits and unavailable clipboard data without losing previous entries. Reuse the dock's current native UI and storage patterns, verify persistence and exports, and leave the updated stable build running.
-- Remaining work: Review existing clipboard and file library components, implement the missing capture, preview, export, raw inspection and shelf workflows, verify them and deploy.
+- Implementation: Added dock-owned encrypted clipboard/shelf storage, an event-driven Win32 clipboard listener in the existing monitor, recent history, deduplication, pause/resume, pin migration, search and filters. Text, portable image data and copied files can be restored. Previews and raw format inspection stay inline, and export supports original bytes or ordinary UTF-8 text. The document shelf copies imported/captured files, supports names and tags, and retains items independently of the original file or history pruning. Clipboard and shelf widgets are accessible from Widgets and Desk. Raw format selection is remembered without being replaced by temporary fallbacks for other content types.
+- Verification: The Release build is warning-free and all 230 managed tests pass. Tests cover deduplication, preserved pins/shelf flags, encrypted storage, exact PDF export after deleting the source, name/tag search, retention and clear behavior, migration, native listener shutdown, raw byte previews, path safety, authenticated payloads and UTF-8 versus raw export. A private noninteractive clipboard fixture passed actual native Unicode/HTML, PNG/DIB and PDF capture/restore, history exclusions, self-copy suppression and clipboard-update events without changing the interactive clipboard. The final Windows UI fixture passed widget entry, inline HTML raw data, image/PDF previews, name/tag updates, shelf persistence and remembered raw selection. Native clipboard evidence is under `artifacts/clipboard-shelf-20261127/native-clipboard-4`, UI evidence under `ui-final`, and test results under `test-results`.
+- Limits: Retains up to 100 unpinned recent items and 128 MB of unpinned history, with 32 MB per captured item or imported file. Pinned and shelf items survive automatic pruning and Clear history. The raw viewer lists source-owned handles/deferred formats that cannot be retained as bytes, rather than inventing data. Copying selected text from a PDF does not include the entire PDF. The shelf provides file previews and name/tag search; the existing upload-only File library retains its separate document index. Plaintext copies are created only for explicit open/copy-file/drag/export actions; materialized working copies are cleaned after seven days on monitor startup when they can be removed.
+- Remaining work: Publish and launch the verified clipboard/shelf release, then continue the queued game animation and pool work. Future real sign-in behavior remains a separate live check.
 
 ## Verify taskbar recovery while the owner is remote
 
