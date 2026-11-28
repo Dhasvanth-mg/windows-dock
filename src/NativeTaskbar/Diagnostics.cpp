@@ -66,8 +66,8 @@ namespace
                     std::to_wstring(initialElements.load()) + L" element callbacks.";
                 DockLog(L"explorer", message.c_str(), static_cast<unsigned long>(result));
             }
-            // The element list can stop early for reasons outside the dock. Unless it already reached the taskbar,
-            // attach straight to the taskbar window so the dock is still there.
+            // A failed enumeration must not be reported as a fully modified taskbar. Recover the existing
+            // primary XAML root on its UI thread instead of placing a second island over native app buttons.
             if (result == E_UNEXPECTED && !taskbarFrameSeen)
                 QueueEmbeddedControls();
 
@@ -154,7 +154,7 @@ namespace
                     return;
                 dispatcher.RunAsync(CoreDispatcherPriority::Normal, [self = get_strong()]
                 {
-                    if (self->IsStopping() || self->style || self->embedded)
+                    if (self->IsStopping() || self->style)
                         return;
                     try
                     {
@@ -168,17 +168,12 @@ namespace
                                 return;
                             self->taskbarQueue = queue;
                         }
-                        auto controls = std::make_unique<EmbeddedTaskbar>();
-                        if (!controls->Attach(taskbar, self->dashboard, self->controllerPid) || self->IsStopping())
-                            return;
-                        self->embedded = std::move(controls);
-                        SetEvent(self->embeddedReady.get());
-                        SetEvent(self->ready.get());
-                        DockLog(L"explorer", L"Dock controls attached directly to the native taskbar.");
+                        if (!self->RecoverPrimaryRoot(queue))
+                            DockLog(L"explorer", L"The primary XAML root is unavailable. Native app buttons are left unobstructed.");
                     }
                     catch (...)
                     {
-                        DockLog(L"explorer", L"Could not attach the dock controls to the native taskbar.",
+                        DockLog(L"explorer", L"Could not recover the primary taskbar XAML root.",
                             static_cast<unsigned long>(winrt::to_hresult().value));
                     }
                 });
@@ -188,6 +183,66 @@ namespace
                 DockLog(L"explorer", L"The native taskbar dispatcher was unavailable.",
                     static_cast<unsigned long>(winrt::to_hresult().value));
             }
+        }
+
+        bool RecoverPrimaryRoot(DispatcherQueue const& queue)
+        {
+            const auto tryElement = [&](xaml::DependencyObject const& element)
+            {
+                if (!element || IsStopping())
+                    return false;
+                controls::Grid root{nullptr};
+                if (auto visual = element.try_as<xaml::UIElement>())
+                    if (auto xamlRoot = visual.XamlRoot())
+                        root = xamlRoot.Content().try_as<controls::Grid>();
+                if (!root)
+                {
+                    auto parent = element;
+                    for (int depth = 0; parent && depth < 32; ++depth)
+                    {
+                        if (auto grid = parent.try_as<controls::Grid>()) root = grid;
+                        parent = media::VisualTreeHelper::GetParent(parent);
+                    }
+                }
+                if (!root || root.ActualWidth() < 400 || root.ActualHeight() > 88)
+                    return false;
+                xaml::FrameworkElement apps{nullptr}, tray{nullptr};
+                for (auto const& child : root.Children())
+                {
+                    auto type = winrt::get_class_name(child);
+                    if (type == L"Taskbar.TaskbarFrame") apps = child.try_as<xaml::FrameworkElement>();
+                    if (type == L"SystemTray.SystemTrayFrame") tray = child.try_as<xaml::FrameworkElement>();
+                }
+                if (!apps || !tray)
+                    return false;
+                recoveredRoot = winrt::make_weak(root);
+                QueueStyle(apps, root, queue);
+                DockLog(L"explorer", L"Recovered the existing primary taskbar XAML root.");
+                return true;
+            };
+            winrt::Windows::Foundation::IInspectable layer{nullptr};
+            const auto layerResult = diagnostics->GetUiLayer(reinterpret_cast<::IInspectable**>(winrt::put_abi(layer)));
+            if (SUCCEEDED(layerResult) && layer)
+            {
+                if (tryElement(layer.try_as<xaml::DependencyObject>())) return true;
+            }
+            else DockLog(L"explorer", L"The taskbar diagnostics layer is unavailable.", static_cast<unsigned long>(layerResult));
+
+            RECT bounds{};
+            const auto taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+            if (!taskbar || !GetClientRect(taskbar, &bounds)) return false;
+            unsigned count{};
+            InstanceHandle* handles = nullptr;
+            const auto hitResult = diagnostics->HitTest(bounds, &count, &handles);
+            std::unique_ptr<InstanceHandle, decltype(&CoTaskMemFree)> allocated(handles, CoTaskMemFree);
+            if (FAILED(hitResult))
+            {
+                DockLog(L"explorer", L"The taskbar diagnostics hit test is unavailable.", static_cast<unsigned long>(hitResult));
+                return false;
+            }
+            for (unsigned index = 0; handles && index < count && index < 10000; ++index)
+                if (tryElement(Get<xaml::DependencyObject>(handles[index]))) return true;
+            return false;
         }
 
         void QueueStyle(InstanceHandle handle)
@@ -213,7 +268,7 @@ namespace
                     return;
                 const auto grid = root.get();
                 const auto apps = frame.get();
-                if (!grid || !apps || !self->CurrentTaskbarSource(grid) || self->styledRoot.get() == grid)
+                if (!grid || !apps || (!self->CurrentTaskbarSource(grid) && self->recoveredRoot.get() != grid) || self->styledRoot.get() == grid)
                     return;
 
                 try
@@ -342,6 +397,7 @@ namespace
         DispatcherQueue taskbarQueue{nullptr};
         std::map<DWORD, winrt::weak_ref<DesktopWindowXamlSource>> primarySources;
         winrt::weak_ref<controls::Grid> styledRoot;
+        winrt::weak_ref<controls::Grid> recoveredRoot;
         std::unique_ptr<TaskbarStyle> style;
         std::unique_ptr<EmbeddedTaskbar> embedded;
     };

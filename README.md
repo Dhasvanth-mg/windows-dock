@@ -12,7 +12,7 @@ At the bottom of Coding chats and Assistants, click a section or drag the handle
 
 Use one taskbar appearance module at a time. Standard startup waits for the modified taskbar and retries the connection if Explorer is still starting or another module owns the appearance. After an Explorer restart, Windows Dock starts a fresh controller. Panels open above the taskbar. Windows Dock holds auto-hide off while a panel is open and restores the previous setting when the panel closes.
 
-If Explorer rejects the visual-tree subscription, the controller can mount the launcher and four chat slots directly in free space on the native taskbar. This mode uses Explorer's current app and tray layout. A normal launch applies the full centered appearance when the visual tree is available.
+If Explorer rejects the visual-tree subscription, the controller attempts to recover the existing primary XAML root and retries the full appearance connection. It leaves native app buttons unobstructed while waiting. It does not mount a second controls panel over the standard taskbar. A stale Explorer session may need an Explorer restart before the full appearance can attach again.
 
 The dashboard opens on demand and exits about 20 seconds after hiding once its jobs have finished. A smaller background process keeps coding chat status and active focus timers current. Dashboard tabs and popups keep their size while content changes and scrolls. Use **Start at sign-in** in Dashboard to start the native controller automatically.
 

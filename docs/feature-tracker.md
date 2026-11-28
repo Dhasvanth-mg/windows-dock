@@ -1,5 +1,16 @@
 # Feature tracker
 
+## Restore the modified taskbar and visible app icons
+
+- Status: Full native appearance restored and relaunched. Physical icon visibility confirmation remains pending.
+- Scope: The running release appears as the default Windows taskbar with a dock overlay, and some app icons are obscured. Diagnose the actual installed taskbar integration, restore accessible native app buttons, and relaunch the dock with the intended taskbar appearance.
+- Acceptance criteria: One dock controller is running, native app buttons and the tray remain visible and usable, the dock is attached to the taskbar without covering app buttons, and the installed appearance and launcher are verified. Preserve running apps and saved data. Record any compatibility fallback explicitly.
+- Cause: Explorer's visual-tree subscription failed with `0x8000FFFF` before any element callbacks. The previous release accepted an embedded-controls fallback as a successful deployment, leaving the default taskbar plus another controls panel. That did not satisfy the requested full taskbar design and could obscure native app buttons.
+- Implementation: The failed-subscription path now attempts recovery of the existing primary XAML root on its own UI thread. If that is unavailable, it leaves native app buttons alone and retries full styling, without creating the overlay island or signalling a successful appearance attachment. README now describes this behavior.
+- Live recovery: Gracefully detached the old controller and verified that the new recovery attempt left the existing taskbar unobstructed. The stale session still exposed no usable root, so restarted Explorer and restored the one open File Explorer folder. All 51 tracked processes belonging to the other running apps remained alive. The new controller then reported `Native dock active in Explorer 22716` and the Explorer module logged `Taskbar styled`, rather than the embedded-controls message.
+- Verification: The native x64 Release build passed. Exactly one controller, 36060, is running with its monitor and dashboard from `artifacts/taskbar-fix-20261127/trial-1/payload`, retaining the casino and AirPods managed binaries. The native launcher opened and dismissed Dashboard in 19 ms. Startup points to this payload and invoking the startup command exited successfully without another controller. `artifacts/taskbar-fix-20261127/verification.json` records the checks. The 221 managed tests passed for the unchanged managed source in the preceding release, and were not rerun for this native-only change.
+- Limits and remaining work: The root-recovery attempt could not repair the stale Explorer session, so its successful recovery branch remains unverified. The failure behavior and normal full-style attachment were exercised live. The computer-use inventory does not expose the taskbar as a targetable window, so physical icon visibility is awaiting the optional user check rather than being inferred from a screenshot. Mixed-DPI displays, physical gestures and future sign-in behavior still need their existing live checks.
+
 ## Redesign the casino and integrate poker
 
 - Status: Built, verified and deployed from committed source `640ce9c`.
@@ -180,7 +191,7 @@
 
 ## Restore native taskbar attachment
 
-- Status: Native launcher and chat row restored, installed, and verified. Full centered taskbar appearance remains pending in the current Explorer session.
+- Status: Historical embedded-controls recovery. Superseded by the full native restoration at the top of this tracker.
 - Scope: Recover the running Explorer taskbar and the dock launcher in the current Windows session. Diagnose the repeated XAML diagnostics failure and fix the relevant controller or Explorer integration.
 - Acceptance criteria: The native taskbar shows the dock styling, launcher, and coding chat row. The launcher opens Dashboard. The update preserves the active Explorer session and the native startup path.
 - Implementation: If the visual-tree subscription is rejected before any elements arrive, the controller embeds the existing launcher and four chat slots in free space inside Explorer's taskbar. The embedded section follows taskbar layout and DPI. The full appearance path still runs when Explorer provides its visual tree.
