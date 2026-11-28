@@ -58,7 +58,7 @@ internal sealed class DockClipboardMonitor : IDisposable
     {
         try
         {
-            if (message == 0x031D) { KillTimer(target, 1); SetTimer(target, 1, 140, 0); return 0; }
+            if (message == 0x031D) { retries = 0; KillTimer(target, 1); SetTimer(target, 1, 140, 0); return 0; }
             if (message == 0x0010) { DestroyWindow(target); return 0; }
             if (message == 0x0002) { PostQuitMessage(0); return 0; }
             if (message == 0x0113 && wParam == 1)

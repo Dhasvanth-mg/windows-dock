@@ -84,7 +84,7 @@ public partial class DashboardWindow
             if (casinoNavigate == routeAction) { casinoNavigate = null; casinoRefreshWallet = null; }
             if (expanded) { Width = normalSize.Width; Height = normalSize.Height; }
         };
-        root.Loaded += (_, _) => { if (wantsExpanded) ResizeCasino(true); };
+        root.Loaded += (_, _) => { if (!expanded) normalSize = new Size(Width, Height); if (wantsExpanded) ResizeCasino(true); };
         expand.Click += (_, _) => ToggleSize();
         root.PreviewKeyDown += (_, args) =>
         {

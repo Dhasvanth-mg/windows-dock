@@ -90,6 +90,21 @@ public sealed class SnakeGameTests
 public sealed class CopycatGameTests
 {
     [Fact]
+    public void ReplayingAPartialRoundKeepsItsSequenceAndScoreWithoutScoringItTwice()
+    {
+        var game = new CopycatGame(seed: 11);
+        game.Extend(); game.Press(game.Sequence[0]); game.Extend();
+        var sequence = game.Sequence.ToArray();
+        Assert.Equal(CopycatStep.Right, game.Press(sequence[0]));
+        game.Replay();
+        Assert.Equal(sequence, game.Sequence); Assert.Equal(1, game.Score);
+        Assert.Equal(CopycatStep.Right, game.Press(sequence[0]));
+        Assert.Equal(CopycatStep.RoundComplete, game.Press(sequence[1]));
+        game.Replay(); Assert.Equal(CopycatStep.Wrong, game.Press(sequence[0]));
+        Assert.Equal(2, game.Score); Assert.False(game.Over);
+    }
+
+    [Fact]
     public void RepeatingTheSequenceScoresARoundAndTheNextRoundIsLonger()
     {
         var game = new CopycatGame(seed: 5);

@@ -113,6 +113,7 @@ internal sealed class CopycatGame
 
     /// <summary>Rounds repeated correctly from start to finish.</summary>
     internal int Score { get; private set; }
+    internal void Replay() { if (!Over && Score < sequence.Count) position = 0; }
 
     /// <summary>Starts the next round by adding one more step to remember.</summary>
     internal void Extend()

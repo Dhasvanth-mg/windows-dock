@@ -41,6 +41,7 @@ public partial class DashboardWindow
         var point = PointFromScreen(new Point((short)(coordinates & 0xFFFF), (short)(coordinates >> 16)));
         if (InputHitTest(point) is not DependencyObject target || OpenComboBox(target) != null)
             return 0;
+        if (message == verticalWheel && PoolOwnsWheel(target)) return 0;
 
         var delta = (short)(wParam.ToInt64() >> 16);
         var horizontal = message == horizontalWheel;

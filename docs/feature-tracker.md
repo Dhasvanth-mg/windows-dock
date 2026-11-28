@@ -2,20 +2,25 @@
 
 ## Pool with scroll-wheel shot power
 
-- Status: In progress after the clipboard/shelf release.
+- Status: Built and verified in isolated physics and native UI checks. Packaging for deployment.
 - Scope: Add a playable pool game to Play, using mouse aiming and the wheel to adjust shot strength. Integrate it with the existing game navigation and native visual style.
 - Follow-up scope: Include a cue-ball projection guide with a ghost ball at first contact and short projected cue/object-ball paths. Keep projections legible and inexpensive while aiming, with an option to hide them.
-- Mode expansion: Add an offline computer opponent and multiplayer. Implement the shared rules and AI independently while clarifying whether multiplayer should use one PC, separate PCs/private rooms, or both. Do not label local hot-seat play as verified online play.
-- Working multiplayer scope: Same-PC two-player play and private direct connections between separate PCs. Separate-PC rooms use LAN, VPN or an otherwise reachable host, rather than promising a hosted global matchmaking service.
-- Acceptance criteria: Balls roll, collide and enter pockets consistently, aiming and power are clear, the wheel changes shot power without scrolling the dashboard, shots cannot overlap while balls move, and resetting or leaving cleans up simulation work. Provide usable keyboard alternatives and verify physics and input routing.
-- Remaining work: Implement the pool model, table renderer, controls and game flow after the clipboard/shelf work, then test and deploy it with the rest of the update.
+- Mode expansion: Add an offline computer opponent and multiplayer. The owner clarified that multiplayer means two players sharing one PC. Deliver local two-player, computer and practice modes. No network room is required by the clarified request.
+- Acceptance criteria: Balls roll, collide and enter pockets consistently, aiming and power are clear, the wheel changes shot power without scrolling the dashboard, shots cannot overlap while balls move, and resetting or leaving cleans up simulation work. Provide usable keyboard alternatives, local turn switching, offline computer play, separate saved modes and verify physics and input routing.
+- Implementation: Added Pool to Play with practice, offline computer and two-player modes on one PC. The native table includes collision and pocket physics, arcade eight-ball turns and fouls, cue placement, power controls, an optional first-contact ghost and projected cue/object-ball paths, three computer difficulties and separate saved tables. Motion runs only while a shot or short effect is active.
+- Verification: The Release build is warning-free and all 240 managed tests pass. Tests cover racks, break collisions, settled shots, scratches and placement, group and eight-ball outcomes, projection geometry, computer placement and actual potting, saved-state independence and malformed coordinates. The final native WPF fixture passed actual UI entry, wheel power and native gesture bypass, duplicate-shot protection, local turn switching and keyboard cue placement, automatic computer turns and cancellation while hidden, saved mode isolation, compact sizing, instant shots and parked/hidden cleanup. Screens and motion were captured under `artifacts/pool-20261127/ui-final` and visually inspected.
+- Resource check: The pool uses frozen native table/ball drawings and no idle frame subscription. After warmup, four-second whole-dashboard samples used 109 ms CPU with pool visible and 16 ms hidden, versus 234 ms on Today. Private memory was 128.4 MB visible and 123.3 MB hidden. These are short fixture samples, not a long-running memory guarantee. The earlier sample immediately after several shots and recording previews included startup and cleanup activity and was not treated as steady state.
+- Remaining work: Package, deploy and verify the installed native dock. The game uses arcade eight-ball rules, without spin or a call-pocket tournament ruleset. Physical input and mixed-DPI use remain separate hands-on checks.
 
 ## Finish game animations and plan the next additions
 
-- Status: Queued after the clipboard and document shelf implementation.
+- Status: Built and verified. Pending deployment with Pool and delivery of the proposed additions in chat.
 - Scope: Audit the other existing games and add missing action and outcome animations. Plan additional games and useful dock features, without treating those ideas as approved implementations.
 - Acceptance criteria: List the existing game surfaces and verify their animation coverage, add meaningful finite effects where missing, respect reduced motion and stop hidden animations, verify gameplay and lifecycle behavior, and provide a concrete shortlist of games and utility features in chat.
-- Remaining work: Complete the clipboard/shelf work, audit game motion, implement and verify gaps, and write the shortlist.
+- Implementation: Token snake now interpolates movement, bursts when eating and briefly shakes on a loss. Copycat portraits and tile lighting animate through each real sequence step. Effects are finite and removed while hidden or parked, and Copycat can replay an incomplete round on resume without losing or double-counting its score. The existing casino already animates cards, wagers, reels, wheels, dice and results, and poker shares its table flow. A small clipboard listener correction resets its bounded busy retry allowance for each new clipboard event.
+- Verification: The final native UI fixture passed visible Snake/Copycat motion, hidden clock cleanup, Copycat resume, repeated hide and unload without errors. All 240 managed tests pass, including partial-round replay and score preservation.
+- Proposed additions, not approved implementations: Nine-ball and trick-shot layouts using pool's engine, carrom, minesweeper and 2048. Useful next increments include on-demand clipboard OCR, saved shelf collections, paste-as transformations, optional clip expiry and per-app history rules. Provide these in chat so the owner can choose.
+- Remaining work: Include the motion changes in the stable pool release and deliver the shortlist in chat.
 
 ## Clipboard history, raw formats and a document shelf
 
