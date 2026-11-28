@@ -32,3 +32,10 @@ target_include_directories(NativeTaskbar.Xaml SYSTEM PRIVATE
     "${CMAKE_WINDOWS_KITS_10_DIR}/Include/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/cppwinrt")
 target_link_libraries(NativeTaskbar.Xaml PRIVATE windowsapp ole32 oleaut32 user32 gdi32 comctl32)
 add_dependencies(NativeTaskbar NativeTaskbar.Xaml)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(NativeTaskbar.LayoutTests "${CMAKE_CURRENT_SOURCE_DIR}/../../tests/NativeTaskbarLayoutTests.cpp")
+    target_include_directories(NativeTaskbar.LayoutTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME NativeTaskbar.Layout COMMAND NativeTaskbar.LayoutTests)
+endif()

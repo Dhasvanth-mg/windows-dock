@@ -8,6 +8,7 @@
 #undef GetCurrentTime
 #include "EmbeddedTaskbar.h"
 #include "TaskbarStyle.h"
+#include "PrimaryTaskbarRoot.h"
 #include <winrt/Windows.System.h>
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Xaml.Hosting.h>
@@ -69,7 +70,7 @@ namespace
             // A failed enumeration must not be reported as a fully modified taskbar. Recover the existing
             // primary XAML root on its UI thread instead of placing a second island over native app buttons.
             if (result == E_UNEXPECTED && !taskbarFrameSeen)
-                QueueEmbeddedControls();
+                QueueRootRecovery();
 
             const HANDLE signals[] = {stop.get(), controller.get()};
             WaitForMultipleObjects(ARRAYSIZE(signals), signals, FALSE, INFINITE);
@@ -140,7 +141,7 @@ namespace
             return object.try_as<T>();
         }
 
-        void QueueEmbeddedControls() noexcept
+        void QueueRootRecovery() noexcept
         {
             try
             {
@@ -187,6 +188,17 @@ namespace
 
         bool RecoverPrimaryRoot(DispatcherQueue const& queue)
         {
+            if (auto cached = CachedPrimaryTaskbarRoot(FindWindowW(L"Shell_TrayWnd", nullptr)))
+            {
+                recoveredRoot = winrt::make_weak(cached);
+                for (auto const& child : cached.Children())
+                    if (winrt::get_class_name(child) == L"Taskbar.TaskbarFrame")
+                    {
+                        QueueStyle(child.as<xaml::FrameworkElement>(), cached, queue);
+                        DockLog(L"explorer", L"Recovered the existing primary taskbar root retained for controller reconnects.");
+                        return true;
+                    }
+            }
             const auto tryElement = [&](xaml::DependencyObject const& element)
             {
                 if (!element || IsStopping())
@@ -302,6 +314,7 @@ namespace
                         self->taskbarQueue = DispatcherQueue::GetForCurrentThread();
                     }
                     self->style.reset();
+                    RememberPrimaryTaskbarRoot(FindWindowW(L"Shell_TrayWnd", nullptr), grid);
                     auto next = std::make_unique<TaskbarStyle>(grid, self->dashboard, self->controllerPid);
                     next->Apply(apps, tray);
                     if (self->IsStopping())

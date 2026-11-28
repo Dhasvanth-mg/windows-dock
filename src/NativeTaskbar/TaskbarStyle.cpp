@@ -41,6 +41,12 @@ TaskbarStyle::TaskbarStyle(Grid const& root, winrt::handle const& dashboard, DWO
           0, 0, sizeof(AgentGridState))) : nullptr)
 {
     hold = std::make_unique<TaskbarHold>(controllerPid);
+    inspectionControllerPid = controllerPid;
+    inspectionMapping = winrt::handle(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+        sizeof(TaskbarInspection), SessionName(controllerPid, L"Inspection").c_str()));
+    if (inspectionMapping)
+        inspection.reset(static_cast<TaskbarInspection*>(MapViewOfFile(inspectionMapping.get(), FILE_MAP_ALL_ACCESS,
+            0, 0, sizeof(TaskbarInspection))));
 }
 
 TaskbarStyle::~TaskbarStyle()
@@ -74,6 +80,8 @@ void TaskbarStyle::Apply(FrameworkElement const& apps, FrameworkElement const& t
 
     appFrame = winrt::make_weak(apps);
     trayFrame = winrt::make_weak(tray);
+    if (auto repeater = Find(apps, L"TaskbarFrameRepeater"))
+        originalItems = media::VisualTreeHelper::GetChildrenCount(repeater);
     columnsChanged = true;
     columns.Clear();
     for (const auto unit : {xaml::GridUnitType::Star, xaml::GridUnitType::Auto,
@@ -425,6 +433,63 @@ void TaskbarStyle::FitApps()
         if (apps.MaxWidth() != maxWidth)
             Set(apps, FrameworkElement::MaxWidthProperty(), maxWidth);
     }
+}
+
+void TaskbarStyle::InspectLayout()
+{
+    if (!inspection) return;
+    const auto request = InterlockedCompareExchange(&inspection->request, 0, 0);
+    if (request == InterlockedCompareExchange(&inspection->response, 0, 0)) return;
+    TaskbarSnapshot next{};
+    next.explorerPid = GetCurrentProcessId();
+    next.controllerPid = inspectionControllerPid;
+    next.originalItems = originalItems;
+    try
+    {
+        const auto bounds = [&](FrameworkElement const& element) -> TaskbarRect
+        {
+            if (!element || element.Visibility() != xaml::Visibility::Visible) return {};
+            const auto rect = element.TransformToVisual(root).TransformBounds({0, 0,
+                static_cast<float>(element.ActualWidth()), static_cast<float>(element.ActualHeight())});
+            return {rect.X, rect.Y, rect.Width, rect.Height};
+        };
+        next.root = {0, 0, root.ActualWidth(), root.ActualHeight()};
+        const auto apps = appFrame.get();
+        const auto tray = trayFrame.get();
+        next.fullAppearance = columnsChanged && apps && tray && chrome;
+        next.apps = bounds(apps); next.tray = bounds(tray);
+        next.controls = bounds(dockControls); next.glass = bounds(chrome);
+        if (auto repeater = apps ? Find(apps, L"TaskbarFrameRepeater") : nullptr)
+        {
+            next.items = bounds(repeater);
+            const auto count = media::VisualTreeHelper::GetChildrenCount(repeater);
+            for (int index = 0; index < count; ++index)
+            {
+                auto child = media::VisualTreeHelper::GetChild(repeater, index).try_as<FrameworkElement>();
+                if (!child || child.Visibility() != xaml::Visibility::Visible || child.ActualWidth() <= 0 || child.ActualHeight() <= 0) continue;
+                ++next.totalItems;
+                auto area = bounds(child);
+                const bool clipped = !TaskbarContains(next.root, area) || !TaskbarContains(next.apps, area) ||
+                    TaskbarOverlaps(area, next.controls) || TaskbarOverlaps(area, next.tray);
+                if (clipped) ++next.clippedItems;
+                if (next.reportedItems < std::size(next.buttons))
+                {
+                    auto& item = next.buttons[next.reportedItems++];
+                    wcsncpy_s(item.type, winrt::get_class_name(child).c_str(), _TRUNCATE);
+                    item.bounds = area; item.clipped = clipped;
+                }
+            }
+        }
+        else next.error = ERROR_NOT_FOUND;
+        if (TaskbarOverlaps(next.apps, next.controls)) ++next.overlappingRegions;
+        if (TaskbarOverlaps(next.apps, next.tray)) ++next.overlappingRegions;
+        if (TaskbarOverlaps(next.controls, next.tray)) ++next.overlappingRegions;
+        if (!TaskbarContains(next.root, next.controls)) ++next.overlappingRegions;
+        if (!TaskbarContains(next.root, next.tray)) ++next.overlappingRegions;
+    }
+    catch (...) { next.error = static_cast<DWORD>(winrt::to_hresult().value); }
+    inspection->snapshot = next;
+    InterlockedExchange(&inspection->response, request);
 }
 
 void TaskbarStyle::StyleIndicator(FrameworkElement const& element)

@@ -1,6 +1,7 @@
 #include "Connection.h"
 #include "DockTray.h"
 #include "Log.h"
+#include "TaskbarInspection.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -15,6 +16,44 @@
 namespace
 {
     HANDLE activeStop = nullptr;
+
+    int InspectTaskbar(DWORD pid)
+    {
+        winrt::handle mapping(OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, SessionName(pid, L"Inspection").c_str()));
+        if (!mapping) { std::fputws(L"No native layout inspection is available for this controller.\n", stderr); return 1; }
+        std::unique_ptr<TaskbarInspection, UnmapTaskbarInspection> state(static_cast<TaskbarInspection*>(
+            MapViewOfFile(mapping.get(), FILE_MAP_ALL_ACCESS, 0, 0, sizeof(TaskbarInspection))));
+        if (!state) return 1;
+        winrt::handle gate(CreateMutexW(nullptr, FALSE, SessionName(pid, L"InspectionClient").c_str()));
+        const auto wait = WaitForSingleObject(gate.get(), 2000);
+        if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return 1;
+        const auto request = InterlockedIncrement(&state->request);
+        const auto deadline = GetTickCount64() + 5000;
+        while (InterlockedCompareExchange(&state->response, 0, 0) != request && GetTickCount64() < deadline) Sleep(20);
+        if (InterlockedCompareExchange(&state->response, 0, 0) != request)
+        {
+            ReleaseMutex(gate.get());
+            std::fputws(L"The native taskbar did not answer the inspection request.\n", stderr); return 1;
+        }
+        const auto snapshot = state->snapshot;
+        ReleaseMutex(gate.get());
+        const auto rect = [](const char* name, TaskbarRect const& value)
+        { std::printf("\"%s\":{\"x\":%.2f,\"y\":%.2f,\"width\":%.2f,\"height\":%.2f}", name, value.x, value.y, value.width, value.height); };
+        std::printf("{\"schema\":%lu,\"error\":%lu,\"explorerPid\":%lu,\"controllerPid\":%lu,\"fullAppearance\":%s,\"originalItems\":%lu,\"totalItems\":%lu,\"clippedItems\":%lu,\"overlappingRegions\":%lu,",
+            snapshot.schema, snapshot.error, snapshot.explorerPid, snapshot.controllerPid, snapshot.fullAppearance ? "true" : "false",
+            snapshot.originalItems, snapshot.totalItems, snapshot.clippedItems, snapshot.overlappingRegions);
+        rect("root", snapshot.root); std::printf(","); rect("apps", snapshot.apps); std::printf(","); rect("controls", snapshot.controls);
+        std::printf(","); rect("tray", snapshot.tray); std::printf(","); rect("glass", snapshot.glass); std::printf(","); rect("items", snapshot.items);
+        std::printf(",\"buttons\":[");
+        for (DWORD index = 0; index < snapshot.reportedItems; ++index)
+        {
+            auto const& button = snapshot.buttons[index];
+            std::printf("%s{\"type\":\"%ls\",\"clipped\":%s,", index ? "," : "", button.type, button.clipped ? "true" : "false");
+            rect("bounds", button.bounds); std::printf("}");
+        }
+        std::printf("]}\n");
+        return snapshot.error || !snapshot.fullAppearance ? 1 : snapshot.clippedItems || snapshot.overlappingRegions ? 2 : 0;
+    }
 
     // Failures also go to native.log: at sign-in the controller has no console, so stderr is not seen.
     void PrintFailure(const wchar_t* message)
@@ -188,6 +227,13 @@ namespace
 
     int Run(int argc, wchar_t** argv)
     {
+        if (argc == 3 && std::wstring_view(argv[1]) == L"--inspect")
+        {
+            wchar_t* end = nullptr;
+            const auto pid = std::wcstoul(argv[2], &end, 10);
+            if (!pid || *end != L'\0') return 1;
+            return InspectTaskbar(pid);
+        }
         if (argc == 3 && std::wstring_view(argv[1]) == L"--restore")
         {
             wchar_t* end = nullptr;
@@ -211,7 +257,7 @@ namespace
             const std::wstring_view argument(argv[index]);
             if (argument == L"--open" && !openOnStart) { openOnStart = true; continue; }
             if (argument == L"--tray" && !trayOnly) { trayOnly = true; continue; }
-            std::fputws(L"Usage: NativeTaskbar.exe [--tray] [--open] | --restore <controller PID>\n", stderr);
+            std::fputws(L"Usage: NativeTaskbar.exe [--tray] [--open] | --restore <controller PID> | --inspect <controller PID>\n", stderr);
             return 1;
         }
 

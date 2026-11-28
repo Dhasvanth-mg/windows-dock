@@ -14,6 +14,8 @@ Use one taskbar appearance module at a time. Standard startup waits for the modi
 
 If Explorer rejects the visual-tree subscription, the controller attempts to recover the existing primary XAML root and retries the full appearance connection. It leaves native app buttons unobstructed while waiting. It does not mount a second controls panel over the standard taskbar. A stale Explorer session may need an Explorer restart before the full appearance can attach again.
 
+For a live layout check, run `NativeTaskbar.exe --inspect <controller PID>`. It reports native item counts, clipping, overlapping regions and layout bounds as JSON. Exit code 0 indicates a full native attachment with no detected clipping or overlap, 2 indicates layout problems, and 1 indicates unavailable inspection or an attachment error. The check runs only when requested and does not record app titles.
+
 The dashboard opens on demand and exits about 20 seconds after hiding once its jobs have finished. A smaller background process keeps coding chat status and active focus timers current. Dashboard tabs and popups keep their size while content changes and scrolls. Use **Start at sign-in** in Dashboard to start the native controller automatically.
 
 The dashboard includes media sessions and volume, a calendar, local reminders, a focus timer, system statistics, a file shelf, a wallpaper picker, and weather. **Controls** toggles Wi-Fi and Bluetooth when Windows grants radio access. Use the network and Bluetooth device links to choose a network or pair a device. Weather remembers your chosen city or rounded Windows location and has a °F/°C switch. Forecasts use Open-Meteo. In the Audio tab, the lyrics button sends track metadata to LRCLIB to look up line-synced lyrics.

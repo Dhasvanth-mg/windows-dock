@@ -1,5 +1,21 @@
 # Feature tracker
 
+## Clipboard history, raw formats and a document shelf
+
+- Status: In progress.
+- Scope: Add persistent clipboard history, previews and export for copied images, PDFs and other supported content, inspection of the raw clipboard formats, and a dock-owned document shelf for saved items. Preserve the ongoing taskbar verification request.
+- Acceptance criteria: Capture supported clipboard changes without freezing the shell, browse and restore history, save copied images or file/document data to a chosen location, inspect text and raw format information, and save/import/open/remove items in a persistent document shelf. Support content limits and unavailable clipboard data without losing previous entries. Reuse the dock's current native UI and storage patterns, verify persistence and exports, and leave the updated stable build running.
+- Remaining work: Review existing clipboard and file library components, implement the missing capture, preview, export, raw inspection and shelf workflows, verify them and deploy.
+
+## Verify taskbar recovery while the owner is remote
+
+- Status: In progress.
+- Scope: Continue the taskbar investigation and verification without depending on an in-person icon check. Inspect native app-button layout, the tray and dock controls for clipping or overlap. Exercise controller recovery and relaunch and leave the corrected build running.
+- Acceptance criteria: Obtain live native layout evidence for app buttons and controls, fix any discovered clipping, verify the full native attachment across a controlled restart and the dashboard launcher, preserve other apps and saved data, and commit and push the result. Report any remaining limits of remote verification.
+- Implementation: Added an on-demand native `--inspect <controller PID>` command. It reads actual root, app-item, controls and tray bounds on Explorer's UI thread, without logging app captions. Inspection reuses the existing timer and does no tree walk while idle. A small weak-root cache can survive controller changes and is released when the taskbar window is destroyed. The failed-subscription recovery can consult it without creating another island.
+- Verification so far: Native Release builds and all 11 native geometry checks pass. Live snapshots before and after a controller restart in Explorer 22716 report eight original/native items, zero clipped items and zero overlapping regions. The same checks passed while Dashboard was open. The full native styling reattached without an Explorer restart. Evidence is in `artifacts/taskbar-fix-20261127/layout-1.json`, `layout-after-restart.json` and `layout-dashboard-open.json`.
+- Remaining work: Include the verified native binaries with the pending clipboard/shelf release, verify startup and launcher after the managed update, and leave the final build running. Physical touch and mixed-DPI checks remain open. The stale-session cache recovery branch has not yet been forced successfully, so it is not claimed as verified by the ordinary restart check.
+
 ## Restore the modified taskbar and visible app icons
 
 - Status: Full native appearance restored and relaunched. Physical icon visibility confirmation remains pending.

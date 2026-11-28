@@ -2,6 +2,7 @@
 
 #include "AgentGridState.h"
 #include "TaskbarHold.h"
+#include "TaskbarInspection.h"
 
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -50,6 +51,7 @@ private:
 
     void Remember(xaml::DependencyObject const& object, xaml::DependencyProperty const& property);
     void FitApps();
+    void InspectLayout();
     void AddChrome();
     void AddGlass(int column, int span);
     void AddDashboardButton();
@@ -62,6 +64,10 @@ private:
 
     controls::Grid root;
     HANDLE dashboard;
+    DWORD inspectionControllerPid{};
+    DWORD originalItems{};
+    winrt::handle inspectionMapping;
+    std::unique_ptr<TaskbarInspection, UnmapTaskbarInspection> inspection;
     winrt::handle launcherEvent, warmEvent, hideEvent, panelVisibleEvent;
     winrt::handle agentEvent, completionEvent, agentMapping;
     std::unique_ptr<AgentGridState, UnmapAgentGrid> agentState;

@@ -245,6 +245,7 @@ void TaskbarStyle::AddAgentGrid()
     {
         try
         {
+            InspectLayout();
             RefreshAgentGrid();
             RefreshBattery();
             if (completionEvent && WaitForSingleObject(completionEvent.get(), 0) == WAIT_OBJECT_0)
