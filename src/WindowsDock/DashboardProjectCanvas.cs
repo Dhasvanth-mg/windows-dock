@@ -96,7 +96,6 @@ public partial class DashboardWindow
         var refreshBoard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         FileSystemWatcher? boardWatch = null;
 
-        // A dot grid that pans and zooms with the board, the way whiteboard apps show where the paper is.
         var dots = new DrawingBrush(new GeometryDrawing(Brush("#2EFFFFFF"), null, new EllipseGeometry(new Point(1, 1), 1, 1)))
         {
             TileMode = TileMode.Tile, Viewport = new Rect(0, 0, 24, 24), ViewportUnits = BrushMappingMode.Absolute,
@@ -256,6 +255,7 @@ public partial class DashboardWindow
         }
         viewport.PreviewMouseWheel += (_, args) =>
         {
+            if (OnOverlay(args.OriginalSource)) return;
             var point = args.GetPosition(viewport);
             var next = Math.Clamp(scale.ScaleX * (args.Delta > 0 ? 1.15 : 1 / 1.15), .15, 3);
             var ratio = next / scale.ScaleX;

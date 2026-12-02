@@ -132,6 +132,43 @@ public sealed class CanvasAgentTests : IDisposable
     }
 
     [Fact]
+    public async Task DeskspaceBoardsSupportGroupedLayoutAndRenameWithoutChangingOtherBoards()
+    {
+        var other = Board(DockCanvas.Create(DeskItemKind.Sticky, 10, 20, "Keep"));
+        var space = DockDeskspaces.Add("Design desk");
+        var board = DockDeskspaces.AddCanvas(space.Id, "Layout");
+        var one = DockCanvas.Create(DeskItemKind.Sticky, 0, 0, "One");
+        var two = DockCanvas.Create(DeskItemKind.Rectangle, 300, 200, "Two");
+        DockDeskspaces.ChangeCanvas(space.Id, board.Id, saved => saved with { Items = [one, two] });
+        board = DockDeskspaces.FindCanvas(space.Id, board.Id)!;
+        var action = Plan(board,
+        [
+            new { op = "group", targets = new[] { one.Id, two.Id } },
+            new { op = "align", targets = new[] { one.Id, two.Id }, alignment = "Left" },
+            new { op = "move", targets = new[] { one.Id }, dx = 25, dy = 10 },
+            new { op = "rename", name = "Reviewed layout" }
+        ]);
+        await action.Execute(CancellationToken.None);
+        var saved = DockDeskspaces.FindCanvas(space.Id, board.Id)!;
+        Assert.Equal("Reviewed layout", saved.Name);
+        Assert.All(saved.Items, item => Assert.Equal(25, item.X));
+        Assert.Equal(saved.Items[0].Group, saved.Items[1].Group);
+        Assert.Equal(DockCanvasAgent.Revision(other), DockCanvasAgent.Revision(DockDeskspaces.FindCanvas(null, other.Id)!));
+        Assert.Equal("Layout", DockDeskspaces.StepCanvasHistory(space.Id, board.Id, false).Name);
+    }
+
+    [Fact]
+    public void ConnectorsCannotAttachToOtherConnectors()
+    {
+        var one = DockCanvas.Create(DeskItemKind.Sticky, 0, 0);
+        var two = DockCanvas.Create(DeskItemKind.Sticky, 300, 0);
+        var link = DockCanvas.Create(DeskItemKind.Arrow, 0, 0) with { From = one.Id, To = two.Id };
+        var board = Board(one, two, link);
+        Assert.Throws<ArgumentException>(() => Plan(board, [new { op = "add", kind = "Arrow", from = link.Id, to = one.Id }]));
+        Assert.Equal(3, DockDeskspaces.FindCanvas(null, board.Id)!.Items.Length);
+    }
+
+    [Fact]
     public async Task AgentsCanCreateAStandaloneBoardWithConnectedIdeas()
     {
         using var input = JsonDocument.Parse("""

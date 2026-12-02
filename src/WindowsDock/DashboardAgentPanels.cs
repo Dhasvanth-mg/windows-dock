@@ -709,7 +709,8 @@ public partial class DashboardWindow
             heading.Children.Add(badge);
         }
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        labels.Children.Add(Text(title, 17, AssistantInk, strong: true));
+        var panelTitle = Text(title, 17, AssistantInk, strong: true);
+        labels.Children.Add(panelTitle);
         if (!string.IsNullOrEmpty(subtitle))
             labels.Children.Add(Text(subtitle, 12, AssistantSecondary));
         heading.Children.Add(labels);
@@ -741,6 +742,7 @@ public partial class DashboardWindow
             Foreground = AssistantInk, FontFamily = FontFamily, FontSize = FontSize, ResizeMode = ResizeMode.NoResize, Topmost = true,
             ShowInTaskbar = false, WindowStartupLocation = WindowStartupLocation.Manual, UseLayoutRounding = true
         };
+        panelTitle.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(Window.Title)) { Source = window });
         window.Resources.MergedDictionaries.Add(new ResourceDictionary
         {
             Source = new Uri("/WindowsDock;component/DashboardControls.xaml", UriKind.Relative)

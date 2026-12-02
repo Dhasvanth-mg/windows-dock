@@ -151,6 +151,9 @@ internal static class DockCanvasAgent
                 notes?.Add(char.ToUpperInvariant(name[0]) + name[1..] + ": " + labels + "\n" + Fields(op));
             }
             DockCanvasArchive.Validate(board);
+            if (board.Items.Where(item => item.From != null).Any(link => board.Items.Any(item =>
+                (item.Id == link.From || item.Id == link.To) && item.From != null)))
+                throw new ArgumentException("Connect shapes or notes rather than attaching a connector to another connector.");
         }
         return board;
 
