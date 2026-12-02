@@ -131,9 +131,9 @@ namespace
         OSVERSIONINFOW version{sizeof(version)};
         const auto ntdll = GetModuleHandleW(L"ntdll.dll");
         const auto getVersion = reinterpret_cast<LONG (WINAPI*)(OSVERSIONINFOW*)>(GetProcAddress(ntdll, "RtlGetVersion"));
-        if (!getVersion || getVersion(&version) != 0 || version.dwBuildNumber != TestedWindowsBuild)
+        if (!getVersion || getVersion(&version) != 0 || version.dwBuildNumber < TestedWindowsBuild)
         {
-            PrintFailure(L"The modified taskbar requires Windows 11 25H2, build 26200.\n");
+            PrintFailure(L"The modified taskbar requires Windows 11 build 26200 or newer.\n");
             return false;
         }
         if (!std::filesystem::is_regular_file(module))

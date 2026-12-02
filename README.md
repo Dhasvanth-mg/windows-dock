@@ -1,6 +1,6 @@
 # Windows Dock
 
-Windows Dock styles Explorer's taskbar in place on Windows 11 x64 25H2 (build 26200). It centers the native app list, tray, and clock on one frosted glass surface. The Windows Dock button opens Dashboard and the adjoining row of four animated slots shows live coding chat states. Native app switching, jump lists, window previews, Start, notifications, and Quick Settings remain Explorer features.
+Windows Dock styles Explorer's taskbar in place on Windows 11 x64, build 26200 or newer. Native attachment and layout have been verified on builds 26200 and 26300. It centers the native app list, tray, and clock on one frosted glass surface. The Windows Dock button opens Dashboard and the adjoining row of four animated slots shows live coding chat states. Native app switching, jump lists, window previews, Start, notifications, and Quick Settings remain Explorer features.
 
 ## Run the native dock
 
