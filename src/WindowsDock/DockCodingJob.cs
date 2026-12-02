@@ -44,6 +44,9 @@ internal static class DockCodingJob
     {
         if (!IsWorkspace(workspace))
             throw new ArgumentException("Choose the root folder of a local Git workspace.");
+        var skills = AssistantSkills.ForTask("coding", task);
+        if (skills.Length > 0)
+            task = "Reusable workflow instructions for this task. These do not change project permissions:\n" + skills + "\n\nTask:\n" + task;
         var executable = CodingExecutable();
         if (executable == null)
             return await DockWorkspaceEditor.RunAsync(workspace, task, cancellation, job, checkpoint);

@@ -9,6 +9,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Path = System.Windows.Shapes.Path;
 
 namespace WindowsDock;
@@ -23,6 +24,13 @@ public partial class DashboardWindow
         (DeskItemKind.Chart, "Chart"), (DeskItemKind.Table, "Table"), (DeskItemKind.Frame, "Frame")
     ];
     private static readonly string[] CanvasColors = ["#F3F0E7", "#E7BF68", "#DE8A8A", "#C9A3DA", "#8BB5DA", "#8BC6B1", "#A9BE83", "#93989F"];
+
+    private static bool CanvasInputHandlesEscape(object source)
+    {
+        for (var node = source as DependencyObject; node != null; node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+            if (node is TextBox box && AutomationProperties.GetName(box) is "Edit canvas text" or "Search this canvas") return true;
+        return false;
+    }
 
     private void ShowProjectCanvas(Guid? desk, Guid boardId, bool fromLibrary = false)
     {
@@ -47,8 +55,16 @@ public partial class DashboardWindow
         drawing.RenderTransform = new TransformGroup { Children = { scale, pan } };
         viewport.Children.Add(drawing);
         var sidebar = new StackPanel();
-        var side = new ScrollViewer { Content = sidebar, Width = 262, Margin = new Thickness(12, 0, 0, 0),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var side = new DockPanel { Width = 262, Margin = new Thickness(12, 0, 0, 0) };
+        var finder = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        var find = Field("Search this canvas", 120);
+        find.Tag = "Find text or a shape · Ctrl+F";
+        finder.Children.Add(find);
+        var matches = new StackPanel();
+        finder.Children.Add(new ScrollViewer { Content = matches, MaxHeight = 160, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
+        DockPanel.SetDock(finder, Dock.Top);
+        side.Children.Add(finder);
+        side.Children.Add(new ScrollViewer { Content = sidebar, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden });
         var status = Text("", 11, AssistantSecondary);
         status.TextWrapping = TextWrapping.Wrap;
         var selection = new HashSet<Guid>();
@@ -62,6 +78,10 @@ public partial class DashboardWindow
         Guid? selected = null;
         Guid? connectFrom = null;
         var drawingInk = false;
+        var handTool = false;
+        var spacePan = false;
+        TextBox? inlineEditor = null;
+        Guid? inlineId = null;
         var deleteArmed = false;
         Polyline? ink = null;
         Point? panStart = null;
@@ -70,6 +90,11 @@ public partial class DashboardWindow
         Point marqueeStart = default;
         var minimap = new Canvas { Width = 150, Height = 90, Background = assistantInset, ClipToBounds = true };
         Rect mapBounds = Rect.Empty;
+        var canvasClosed = false;
+        var pendingBoardRefresh = false;
+        var drawnRevision = "";
+        var refreshBoard = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        FileSystemWatcher? boardWatch = null;
 
         // A dot grid that pans and zooms with the board, the way whiteboard apps show where the paper is.
         var dots = new DrawingBrush(new GeometryDrawing(Brush("#2EFFFFFF"), null, new EllipseGeometry(new Point(1, 1), 1, 1)))
@@ -85,7 +110,7 @@ public partial class DashboardWindow
         var rail = new StackPanel { Margin = new Thickness(6) };
         var railCard = Floating(rail, HorizontalAlignment.Left, VerticalAlignment.Top);
         railCard.Margin = new Thickness(12, 12, 0, 12);
-        Button? penButton = null, connectButton = null;
+        Button? penButton = null, connectButton = null, handButton = null;
         void AddTool(FrameworkElement icon, string label, Action action, out Button button)
         {
             button = MakeButton(icon, label, action);
@@ -98,9 +123,18 @@ public partial class DashboardWindow
             rail.Children.Add(button);
         }
         void Separator() => rail.Children.Add(new Border { Height = 1, Margin = new Thickness(6, 4, 6, 6), Background = AssistantRule });
+        AddTool(DockGlyph(0xE7C9, 18, AssistantInk), "Hand tool (H). Hold Space or middle-drag to pan", () =>
+        {
+            handTool = !handTool;
+            drawingInk = false;
+            connectFrom = null;
+            MarkTools();
+        }, out var hand);
+        handButton = hand;
         AddTool(CanvasToolIcon("pen"), "Pen (draw freehand)", () =>
         {
             drawingInk = !drawingInk;
+            handTool = false;
             connectFrom = null;
             status.Text = drawingInk ? "Drawing. Press Esc or click the pen again to stop." : "";
             MarkTools();
@@ -109,6 +143,7 @@ public partial class DashboardWindow
         AddTool(CanvasToolIcon("connect"), "Connect two items with an arrow", () =>
         {
             drawingInk = false;
+            handTool = false;
             connectFrom = selected is { } id && items.ContainsKey(id) ? id : null;
             status.Text = connectFrom == null ? "Select a starting item first." : "Now select the item the arrow points to.";
             MarkTools();
@@ -121,6 +156,8 @@ public partial class DashboardWindow
             AddTool(CanvasToolIcon(kind.ToString()), "Add " + title.ToLowerInvariant(), () => Run(() =>
             {
                 drawingInk = false;
+                handTool = false;
+                connectFrom = null;
                 MarkTools();
                 if (toolKind == DeskItemKind.Image)
                 {
@@ -159,6 +196,7 @@ public partial class DashboardWindow
             Draw(); Inspect();
         }));
         editRow.Children.Add(ChipIcon(0xE77F, "Paste a picture, text or table cells (Ctrl+V)", () => Run(Paste)));
+        editRow.Children.Add(ChipIcon(0xE721, "Search this canvas (Ctrl+F)", () => { find.Focus(); find.SelectAll(); }));
         editRow.Children.Add(ChipIcon(0xE713, "Canvas name and settings", () => Select(null)));
         editRow.Children.Add(ChipIcon(0xE74E, "Export and recover canvas", () => ShowCanvasFiles(desk, boardId)));
         editRow.Children.Add(ChipIcon(0xEAB7, "Create agent task from selection", () => ShowCanvasTask(desk, boardId, selection.ToArray())));
@@ -190,13 +228,13 @@ public partial class DashboardWindow
 
         void MarkTools()
         {
-            foreach (var (button, on) in new[] { (penButton, drawingInk), (connectButton, connectFrom != null) })
+            foreach (var (button, on) in new[] { (penButton, drawingInk), (connectButton, connectFrom != null), (handButton, handTool) })
                 if (button != null)
                 {
                     button.Background = on ? controlSelected : Brushes.Transparent;
                     AutomationProperties.SetItemStatus(button, on ? "On" : "");
                 }
-            viewport.Cursor = drawingInk ? Cursors.Pen : null;
+            viewport.Cursor = handTool || spacePan ? Cursors.Hand : drawingInk ? Cursors.Pen : null;
         }
 
         void ZoomBy(double factor)
@@ -228,6 +266,7 @@ public partial class DashboardWindow
         };
         viewport.PreviewMouseRightButtonDown += (_, args) =>
         {
+            if (OnOverlay(args.OriginalSource)) return;
             panStart = args.GetPosition(viewport);
             originalPan = new Point(pan.X, pan.Y);
             viewport.CaptureMouse();
@@ -235,6 +274,22 @@ public partial class DashboardWindow
         };
         viewport.PreviewMouseRightButtonUp += (_, args) =>
         {
+            if (panStart == null) return;
+            panStart = null;
+            viewport.ReleaseMouseCapture();
+            args.Handled = true;
+        };
+        viewport.PreviewMouseDown += (_, args) =>
+        {
+            if (args.ChangedButton != MouseButton.Middle || OnOverlay(args.OriginalSource)) return;
+            panStart = args.GetPosition(viewport);
+            originalPan = new Point(pan.X, pan.Y);
+            viewport.CaptureMouse();
+            args.Handled = true;
+        };
+        viewport.PreviewMouseUp += (_, args) =>
+        {
+            if (args.ChangedButton != MouseButton.Middle || panStart == null) return;
             panStart = null;
             viewport.ReleaseMouseCapture();
             args.Handled = true;
@@ -243,6 +298,14 @@ public partial class DashboardWindow
         {
             if (OnOverlay(args.OriginalSource))
                 return;
+            if (handTool || spacePan)
+            {
+                panStart = args.GetPosition(viewport);
+                originalPan = new Point(pan.X, pan.Y);
+                viewport.CaptureMouse();
+                args.Handled = true;
+                return;
+            }
             var point = args.GetPosition(drawing);
             if (!drawingInk)
             {
@@ -286,6 +349,13 @@ public partial class DashboardWindow
         };
         viewport.PreviewMouseLeftButtonUp += (_, args) =>
         {
+            if (panStart != null)
+            {
+                panStart = null;
+                viewport.ReleaseMouseCapture();
+                args.Handled = true;
+                return;
+            }
             if (marquee is { } box)
             {
                 var bounds = new Rect(marqueeStart, args.GetPosition(drawing));
@@ -340,7 +410,13 @@ public partial class DashboardWindow
         {
             if (Keyboard.FocusedElement is TextBoxBase)
                 return;
-            if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.V)
+            if (args.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
+            { spacePan = true; MarkTools(); }
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.F)
+            { find.Focus(); find.SelectAll(); }
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key is Key.C or Key.X)
+                Run(() => CopySelection(args.Key == Key.X));
+            else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.V)
                 Run(Paste);
             else if (Keyboard.Modifiers == ModifierKeys.Control && args.Key == Key.Z)
                 Undo();
@@ -359,6 +435,30 @@ public partial class DashboardWindow
                 Run(() => Commit(current => DockCanvasEditing.Group(current, selection), selected));
             else if (args.Key == Key.Delete && selection.Count > 0)
                 Run(() => Commit(current => DockCanvasEditing.Delete(current, selection), null));
+            else if (args.Key == Key.F2 && selected != null)
+                BeginTextEdit(selected.Value);
+            else if (args.Key == Key.Tab && selection.Count == 1 && Keyboard.Modifiers == ModifierKeys.None)
+                AddBranch(false);
+            else if (args.Key == Key.Enter && selection.Count == 1 && Keyboard.Modifiers == ModifierKeys.None)
+                AddBranch(true);
+            else if (args.Key is Key.Left or Key.Right or Key.Up or Key.Down && selection.Count > 0 &&
+                Keyboard.Modifiers is ModifierKeys.None or ModifierKeys.Shift)
+            {
+                var step = Keyboard.Modifiers == ModifierKeys.Shift ? 10 : 1;
+                Run(() => Commit(current => DockCanvasEditing.Move(current, selection,
+                    args.Key == Key.Left ? -step : args.Key == Key.Right ? step : 0,
+                    args.Key == Key.Up ? -step : args.Key == Key.Down ? step : 0), selected));
+            }
+            else if (Keyboard.Modifiers == ModifierKeys.None && args.Key == Key.H)
+            { handTool = !handTool; drawingInk = false; connectFrom = null; MarkTools(); }
+            else if (Keyboard.Modifiers == ModifierKeys.None && args.Key == Key.V)
+            { handTool = drawingInk = false; connectFrom = null; MarkTools(); }
+            else if (Keyboard.Modifiers == ModifierKeys.None && args.Key is Key.N or Key.T)
+            {
+                handTool = drawingInk = false; connectFrom = null; MarkTools();
+                Run(() => Insert(args.Key == Key.N ? DeskItemKind.Sticky : DeskItemKind.Text));
+                if (selected is { } added) BeginTextEdit(added);
+            }
             else if (args.Key == Key.Escape && (connectFrom != null || drawingInk))
             {
                 connectFrom = null;
@@ -370,13 +470,89 @@ public partial class DashboardWindow
                 return;
             args.Handled = true;
         };
+        window.PreviewKeyUp += (_, args) =>
+        {
+            if (args.Key != Key.Space || !spacePan) return;
+            spacePan = false;
+            MarkTools();
+            args.Handled = true;
+        };
+        window.Deactivated += (_, _) => { spacePan = false; MarkTools(); };
+        window.Closing += (_, _) => FinishTextEdit(true);
+        window.LostMouseCapture += (_, _) => { if (pendingBoardRefresh) QueueBoardRefresh(); };
+        window.IsVisibleChanged += (_, _) =>
+        {
+            if (canvasClosed) return;
+            if (boardWatch != null) boardWatch.EnableRaisingEvents = window.IsVisible;
+            if (window.IsVisible) QueueBoardRefresh(); else refreshBoard.Stop();
+        };
+        window.Closed += (_, _) => { canvasClosed = true; refreshBoard.Stop(); boardWatch?.Dispose(); };
+        refreshBoard.Tick += (_, _) =>
+        {
+            refreshBoard.Stop();
+            if (canvasClosed || !window.IsVisible || inlineEditor != null || side.IsKeyboardFocusWithin || Mouse.Captured != null) return;
+            Run(() =>
+            {
+                var latest = DockDeskspaces.LocateCanvas(boardId);
+                if (latest == null) { status.Text = "This canvas was removed in another view."; return; }
+                pendingBoardRefresh = false;
+                if (DockCanvasAgent.Revision(latest.Canvas) == drawnRevision) return;
+                desk = latest.SpaceId;
+                board = latest.Canvas;
+                selection.RemoveWhere(id => !board.Items.Any(item => item.Id == id));
+                if (selected is { } old && !selection.Contains(old)) selected = selection.Count == 0 ? null : selection.First();
+                window.Title = board.Name;
+                Draw(); Inspect();
+                status.Text = "Canvas updated from another editor. Undo is available.";
+            });
+        };
+        side.LostKeyboardFocus += (_, _) => { if (pendingBoardRefresh) QueueBoardRefresh(); };
+        try
+        {
+            boardWatch = new FileSystemWatcher(System.IO.Path.GetDirectoryName(DockData.FilePath("deskspaces.json"))!, "deskspaces.json")
+            { NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size };
+            boardWatch.Changed += (_, _) => Dispatcher.BeginInvoke(QueueBoardRefresh);
+            boardWatch.Created += (_, _) => Dispatcher.BeginInvoke(QueueBoardRefresh);
+            boardWatch.Renamed += (_, _) => Dispatcher.BeginInvoke(QueueBoardRefresh);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { status.Text = "Reopen this canvas to see changes made elsewhere."; }
+        find.TextChanged += (_, _) => FindItems();
+        find.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == Key.Escape) { find.Clear(); viewport.Focus(); args.Handled = true; }
+            else if (args.Key == Key.Enter && DockCanvasInteraction.Search(board, find.Text).FirstOrDefault() is { } found)
+            { GoTo(found); args.Handled = true; }
+        };
         window.Loaded += (_, _) => Fit();
         Draw();
         Inspect();
         window.Show();
 
+        void QueueBoardRefresh()
+        {
+            if (canvasClosed) return;
+            pendingBoardRefresh = true;
+            if (!window.IsVisible) return;
+            refreshBoard.Stop(); refreshBoard.Start();
+        }
+
         void Paste()
         {
+            if (System.Windows.Clipboard.GetData(DockCanvasInteraction.ClipboardFormat) is string copied)
+            {
+                Guid[] pasted = [];
+                Commit(current =>
+                {
+                    var result = DockCanvasInteraction.Paste(current, copied, ViewCenter());
+                    pasted = result.Selected;
+                    return result.Board;
+                }, null);
+                selection.Clear(); selection.UnionWith(pasted);
+                selected = pasted[0];
+                Draw(); Inspect();
+                status.Text = Plural(pasted.Length, "item pasted", "items pasted");
+                return;
+            }
             if (System.Windows.Clipboard.GetImage() is { } image)
             {
                 Insert(DeskItemKind.Image, image: DockDeskImages.Keep(image));
@@ -386,6 +562,137 @@ public partial class DashboardWindow
                 throw new ArgumentException("Copy a picture, text, or cells from a table first.");
             var text = System.Windows.Clipboard.GetText();
             Insert(text.Contains('\t') ? DeskItemKind.Table : DeskItemKind.Text, text);
+        }
+
+        Point ViewCenter() => new((viewport.ActualWidth / 2 - pan.X) / scale.ScaleX, (viewport.ActualHeight / 2 - pan.Y) / scale.ScaleY);
+
+        void CopySelection(bool cut)
+        {
+            FinishTextEdit(true);
+            if (inlineEditor != null) throw new InvalidOperationException("Finish or cancel the current text edit first.");
+            if (cut && board.Items.Any(item => DockCanvasEditing.Selection(board, selection).Contains(item.Id) && DockCanvasEditing.IsLocked(board, item)))
+                throw new ArgumentException("Unlock the selected items before cutting them.");
+            var json = DockCanvasInteraction.Copy(board, selection);
+            var data = new System.Windows.DataObject();
+            data.SetData(DockCanvasInteraction.ClipboardFormat, json);
+            data.SetText(string.Join("\n\n", board.Items.Where(item => selection.Contains(item.Id) && item.From == null)
+                .Select(item => item.Text.Length == 0 ? CanvasTitle(item.Kind) : item.Text)));
+            System.Windows.Clipboard.SetDataObject(data, true);
+            if (cut) Commit(current => DockCanvasEditing.Delete(current, selection), null);
+            status.Text = cut ? "Cut. Paste on this canvas or another one." : "Copied. Paste on this canvas or another one.";
+        }
+
+        void AddBranch(bool sibling) => Run(() =>
+        {
+            if (selected is not { } id) throw new ArgumentException("Select an idea first.");
+            Guid created = default;
+            Commit(current =>
+            {
+                var result = DockCanvasInteraction.Branch(current, id, sibling);
+                created = result.Selected;
+                return result.Board;
+            }, null);
+            Select(created);
+            FitBounds(DockCanvasEditing.Bounds(board.Items.Where(item => item.Id == id || item.Id == created)));
+            BeginTextEdit(created);
+        });
+
+        void FindItems()
+        {
+            matches.Children.Clear();
+            if (find.Text.Trim().Length == 0) return;
+            var found = DockCanvasInteraction.Search(board, find.Text);
+            matches.Children.Add(Text(found.Length == 0 ? "No matching items" : Plural(found.Length, "match", "matches"), 11, AssistantSecondary));
+            foreach (var item in found)
+            {
+                var label = Text(item.Text.Length == 0 ? CanvasTitle(item.Kind) : item.Text.Replace('\n', ' '), 12, AssistantInk);
+                label.TextTrimming = TextTrimming.CharacterEllipsis;
+                var button = PlainButton(label, "Go to canvas item " + item.Text, () => GoTo(item));
+                button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                matches.Children.Add(button);
+            }
+        }
+
+        void GoTo(DeskBoardItem item)
+        {
+            Select(item.Id);
+            FitBounds(DockCanvasEditing.Bounds(item));
+            viewport.Focus();
+        }
+
+        void BeginTextEdit(Guid id)
+        {
+            FinishTextEdit(true);
+            if (inlineEditor != null) return;
+            var item = board.Items.FirstOrDefault(item => item.Id == id);
+            if (item == null || !DockCanvasInteraction.CanEdit(item) || DockCanvasEditing.IsLocked(board, item)) return;
+            Select(id);
+            if (!items.TryGetValue(id, out var frame) || frame.Child is not Grid body) return;
+            var input = Field("Edit canvas text", 12000);
+            input.AcceptsReturn = true;
+            input.TextWrapping = TextWrapping.Wrap;
+            input.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+            input.Text = item.Text;
+            input.Margin = new Thickness(3);
+            input.Padding = new Thickness(6, 4, 6, 4);
+            input.VerticalContentAlignment = VerticalAlignment.Top;
+            input.FontSize = 14;
+            body.Children[0].Visibility = Visibility.Hidden;
+            body.Children.Add(input);
+            inlineEditor = input;
+            inlineId = id;
+            input.PreviewKeyDown += (_, args) =>
+            {
+                if (args.Key == Key.Escape) { FinishTextEdit(false); args.Handled = true; viewport.Focus(); }
+                else if (args.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+                { FinishTextEdit(true); args.Handled = true; viewport.Focus(); }
+                else if (args.Key == Key.Tab && Keyboard.Modifiers == ModifierKeys.None)
+                { FinishTextEdit(true); args.Handled = true; AddBranch(false); }
+            };
+            input.LostKeyboardFocus += (_, _) => Dispatcher.BeginInvoke(() =>
+            {
+                if (inlineEditor == input && !input.IsKeyboardFocusWithin) FinishTextEdit(true);
+            });
+            status.Text = "Editing here · Ctrl+Enter saves · Esc cancels · Tab adds an idea";
+            input.Focus(); input.SelectAll();
+        }
+
+        void FinishTextEdit(bool save)
+        {
+            if (inlineEditor is not { } input || inlineId is not { } id) return;
+            var item = board.Items.FirstOrDefault(item => item.Id == id);
+            if (save && item != null && item.Text != input.Text)
+            {
+                try
+                {
+                    var original = item.Text;
+                    DockDeskspaces.ChangeCanvas(desk, boardId, current =>
+                    {
+                        var latest = current.Items.FirstOrDefault(entry => entry.Id == id);
+                        if (latest == null || latest.Text != original && latest.Text != input.Text)
+                            throw new InvalidOperationException("This item changed elsewhere. Copy your draft before pressing Esc to reload it.");
+                        return DockCanvasInteraction.EditText(current, id, input.Text);
+                    });
+                    board = DockDeskspaces.FindCanvas(desk, boardId)!;
+                    item = board.Items.First(entry => entry.Id == id);
+                }
+                catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = error.Message; return; }
+            }
+            inlineEditor = null; inlineId = null;
+            if (input.Parent is Grid body)
+            {
+                body.Children.Remove(input);
+                if (item != null)
+                {
+                    var visual = CanvasVisual(item, null);
+                    visual.IsHitTestVisible = false;
+                    body.Children.RemoveAt(0);
+                    body.Children.Insert(0, visual);
+                }
+            }
+            status.Text = save ? "Saved" : "Edit cancelled";
+            FindItems();
+            if (pendingBoardRefresh) QueueBoardRefresh();
         }
 
         void Insert(DeskItemKind kind, string? text = null, string? image = null)
@@ -444,6 +751,8 @@ public partial class DashboardWindow
 
         void Commit(Func<DeskCanvas, DeskCanvas> edit, Guid? focus)
         {
+            FinishTextEdit(true);
+            if (inlineEditor != null) throw new InvalidOperationException("Finish or cancel the current text edit first.");
             var after = board;
             DockDeskspaces.ChangeCanvas(desk, boardId, saved => after = edit(saved));
             board = DockDeskspaces.FindCanvas(desk, boardId)!;
@@ -461,12 +770,14 @@ public partial class DashboardWindow
         {
             Run(() =>
             {
+                FinishTextEdit(true);
+                if (inlineEditor != null) throw new InvalidOperationException("Finish or cancel the current text edit first.");
                 board = DockDeskspaces.StepCanvasHistory(desk, boardId, false);
                 Select(null);
             });
         }
 
-        void Redo() => Run(() => { board = DockDeskspaces.StepCanvasHistory(desk, boardId, true); Select(null); });
+        void Redo() => Run(() => { FinishTextEdit(true); if (inlineEditor != null) throw new InvalidOperationException("Finish or cancel the current text edit first."); board = DockDeskspaces.StepCanvasHistory(desk, boardId, true); Select(null); });
 
         void DuplicateSelection() => Run(() =>
         {
@@ -485,6 +796,8 @@ public partial class DashboardWindow
 
         void Select(Guid? id)
         {
+            FinishTextEdit(true);
+            if (inlineEditor != null) return;
             selected = id;
             selection.Clear();
             if (id is { } chosen)
@@ -527,6 +840,8 @@ public partial class DashboardWindow
 
         void Draw()
         {
+            FinishTextEdit(true);
+            if (inlineEditor != null) return;
             drawing.Children.Clear();
             items.Clear();
             links.Clear();
@@ -554,6 +869,8 @@ public partial class DashboardWindow
             PositionLinks();
             Adorn();
             DrawMinimap();
+            FindItems();
+            drawnRevision = DockCanvasAgent.Revision(board);
         }
 
         void DrawMinimap()
@@ -659,6 +976,12 @@ public partial class DashboardWindow
             Guid[] moving = [];
             shape.MouseLeftButtonDown += (_, args) =>
             {
+                if (args.ClickCount == 2 && DockCanvasInteraction.CanEdit(item) && !DockCanvasEditing.IsLocked(board, item))
+                {
+                    BeginTextEdit(item.Id);
+                    args.Handled = true;
+                    return;
+                }
                 if (connectFrom != null || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) || DockCanvasEditing.IsLocked(board, item))
                     Choose(item.Id);
                 else
@@ -912,6 +1235,8 @@ public partial class DashboardWindow
             {
                 var commands = new WrapPanel();
                 commands.Children.Add(QuietButton("Duplicate selection", DuplicateSelection));
+                commands.Children.Add(QuietButton("Copy", () => Run(() => CopySelection(false))));
+                commands.Children.Add(QuietButton("Cut", () => Run(() => CopySelection(true))));
                 commands.Children.Add(QuietButton("Fit selection", () => FitBounds(DockCanvasEditing.Bounds(board.Items.Where(item => selection.Contains(item.Id))))));
                 commands.Children.Add(QuietButton("Group", () => Run(() => Commit(current => DockCanvasEditing.Group(current, selection), selected))));
                 commands.Children.Add(QuietButton("Ungroup", () => Run(() => Commit(current => DockCanvasEditing.Group(current, selection, true), selected))));
@@ -919,6 +1244,7 @@ public partial class DashboardWindow
                 commands.Children.Add(QuietButton("Unlock", () => Run(() => Commit(current => DockCanvasEditing.Lock(current, selection, false), selected))));
                 commands.Children.Add(QuietButton("Frame selection", () => Run(() => Commit(current => DockCanvasEditing.FrameSelection(current, selection, "Section"), null))));
                 commands.Children.Add(QuietButton("Agent task", () => ShowCanvasTask(desk, boardId, selection.ToArray())));
+                foreach (FrameworkElement command in commands.Children) command.Margin = new Thickness(0, 0, 12, 6);
                 sidebar.Children.Add(commands);
                 if (selection.Count > 1 && board.Items.FirstOrDefault(entry => entry.Id == selected)?.Kind != DeskItemKind.Frame)
                 {
@@ -937,7 +1263,7 @@ public partial class DashboardWindow
             {
                 var name = Field("Project canvas name", 100);
                 name.Text = board.Name;
-                var hint = Text("Drag items to arrange them. Right-drag to pan and scroll to zoom. Paste a picture, text, or spreadsheet cells.", 12, AssistantSecondary);
+                var hint = Text("Double-click to edit text. Hold Space or middle-drag to pan. Scroll to zoom. N adds a note, T adds text. Tab adds a mind-map branch and Enter adds a sibling. Copy and paste selections between canvases.", 12, AssistantSecondary);
                 hint.TextWrapping = TextWrapping.Wrap;
                 hint.Margin = new Thickness(0, 0, 0, 14);
                 sidebar.Children.Add(hint);
@@ -986,6 +1312,16 @@ public partial class DashboardWindow
             }
 
             sidebar.Children.Add(SectionTitle(CanvasTitle(item.Kind) + (item.From != null ? " (connector)" : "")));
+            if (DockCanvasInteraction.CanEdit(item))
+                sidebar.Children.Add(QuietButton("Edit on canvas (F2)", () => BeginTextEdit(item.Id)));
+            if (item.Kind is DeskItemKind.Sticky or DeskItemKind.Text or DeskItemKind.Rectangle or DeskItemKind.Ellipse or DeskItemKind.Diamond)
+            {
+                var ideas = new WrapPanel();
+                ideas.Children.Add(QuietButton("Add branch · Tab", () => AddBranch(false)));
+                ideas.Children.Add(QuietButton("Add sibling · Enter", () => AddBranch(true)));
+                foreach (FrameworkElement command in ideas.Children) command.Margin = new Thickness(0, 0, 12, 6);
+                sidebar.Children.Add(ideas);
+            }
             if (item.Source?.StartsWith("dock-job:", StringComparison.Ordinal) == true && Guid.TryParse(item.Source[9..], out var sourceJob))
                 sidebar.Children.Add(QuietButton("Open source job", () => ShowJobDetails(sourceJob)));
             var hasText = item.Kind is not (DeskItemKind.Image or DeskItemKind.Ink or DeskItemKind.Line or DeskItemKind.Arrow);

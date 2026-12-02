@@ -41,6 +41,18 @@ internal static class DockMcp
                     Name = "dock_lookup_sources",
                     Description = "List enabled lookup source IDs, labels, and tool names for the coding role.",
                     ReadOnly = true
+                }),
+                McpServerTool.Create(ReadSkills, new McpServerToolCreateOptions
+                {
+                    Name = "dock_skills",
+                    Description = "List reusable skills assigned to the coding agent, or read one by its exact name. To create or update a skill, use dock_action with skill_save and the full instructions and role assignments.",
+                    ReadOnly = true
+                }),
+                McpServerTool.Create(ReadCanvases, new McpServerToolCreateOptions
+                {
+                    Name = "dock_canvases",
+                    Description = "List standalone and deskspace canvas boards, or read one by board UUID and optional offset. Reads return a revision, item IDs and next_offset. Use dock_action canvas_edit with that revision to propose undoable board edits. Locked items are protected.",
+                    ReadOnly = true
                 })
             ]
         };
@@ -68,6 +80,12 @@ internal static class DockMcp
             }
         }
     }
+
+    internal static string ReadSkills(string? name = null) => string.IsNullOrWhiteSpace(name)
+        ? AssistantSkills.Catalog("coding") : AssistantSkills.Markdown(AssistantSkills.Read("coding", name));
+
+    internal static string ReadCanvases(string? board = null, int offset = 0) => string.IsNullOrWhiteSpace(board)
+        ? DockCanvasAgent.List() : DockCanvasAgent.Read(board, offset);
 
     private static string LookupSources() => JsonSerializer.Serialize(AssistantConnections.Active("coding")
         .Select(connection => new { id = connection.Id, label = connection.Label, tool = connection.Tool }));

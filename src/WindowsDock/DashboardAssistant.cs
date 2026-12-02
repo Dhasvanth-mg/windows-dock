@@ -254,6 +254,7 @@ public partial class DashboardWindow
         }
         var jobs = QuietButton("Jobs", ShowAssistantJobs);
         toolRow.Children.Add(jobs);
+        toolRow.Children.Add(QuietButton("Skills", () => ShowAssistantSkills(persona)));
         // Each assistant's own quick action (web search, schedule, logs, idea jar) sits under its message box.
         if (persona.Id is "coding" or "casual" or "research" or "housekeeping")
         {

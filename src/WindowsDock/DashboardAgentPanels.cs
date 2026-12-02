@@ -829,6 +829,7 @@ public partial class DashboardWindow
             }
             if (args.Key == Key.Escape && !args.Handled)
             {
+                if (CanvasInputHandlesEscape(args.OriginalSource)) return;
                 if (OpenComboBox(args.OriginalSource) is { } combo)
                 {
                     args.Handled = true;

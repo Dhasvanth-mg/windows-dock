@@ -38,8 +38,10 @@ internal static class DockActions
         pin_widget {widget: widget ID}
         favorite_widget {widget: widget ID, enabled: boolean}
         mark_activity_read {}
+        skill_save {name: lowercase-hyphenated ID, description: when to use it, instructions: complete skill text, roles: array of "research", "housekeeping", "coding", "casual", "writing"}
+        skill_remove {name: exact saved skill name}
         Widget IDs: audio, audio-presets, meetings, clipboard, github, workspaces, downloads, focus, notifications, assistant, activity, jobs.
-        """;
+        """ + "\n" + DockCanvasAgent.Guide;
 
     internal static DockAction Plan(string name, JsonElement args)
     {
@@ -47,6 +49,12 @@ internal static class DockActions
             throw new ArgumentException("Dock action arguments must be an object.");
         switch (name)
         {
+            case "canvas_create":
+            case "canvas_edit":
+                return DockCanvasAgent.Plan(name, args);
+            case "skill_save":
+            case "skill_remove":
+                return AssistantSkills.Plan(name, args);
             case "set_volume":
                 var percent = Integer(args, "percent", 0, 100);
                 return Local(name, $"Set output volume to {percent}%", () => $"Output volume is {DockAudio.SetVolume(percent)}%.");
@@ -372,7 +380,7 @@ internal static class DockActions
         args.TryGetProperty(key, out var value) && value.ValueKind is JsonValueKind.True or JsonValueKind.False
             ? value.GetBoolean() : throw new ArgumentException($"Set {key} to true or false.");
 
-    private static int Integer(JsonElement args, string key, int minimum, int maximum) =>
+    internal static int Integer(JsonElement args, string key, int minimum, int maximum) =>
         args.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number &&
         value.TryGetInt32(out var number) && number >= minimum && number <= maximum
             ? number : throw new ArgumentException($"Set {key} to a whole number from {minimum} to {maximum}.");
