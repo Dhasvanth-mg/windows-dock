@@ -90,6 +90,14 @@ public partial class DashboardWindow
     {
         if (closed || IsVisible || HasActiveWork)
             return;
+        if (dockReturn.IsRecent(ReturnClock()))
+        {
+            idleExit.Interval = TimeSpan.FromMilliseconds(dockReturn.Remaining(ReturnClock()) + 1);
+            idleExit.Start();
+            return;
+        }
+        codingWorkspace?.Suspend();
+        idleExit.Interval = TimeSpan.FromSeconds(20);
         GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
         using var process = Process.GetCurrentProcess();

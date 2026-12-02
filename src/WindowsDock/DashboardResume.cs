@@ -4,23 +4,23 @@ using System.Windows.Threading;
 namespace WindowsDock;
 
 /// <summary>Where the dashboard was when it was put away: the page, which assistant and chat, and how far down.</summary>
-internal sealed record DashboardViewState(string Page, int AssistantRole, Guid? Chat, double Scroll, DateTimeOffset Saved);
+internal sealed record DashboardViewState(string Page, int AssistantRole, Guid? Chat, double Scroll, DateTimeOffset Saved,
+    bool Temporary = false, bool Compact = false, AgentProvider? CodingProvider = null, string? CodingId = null);
 
-// The dashboard keeps its page while it is only hidden, but a hidden dashboard closes itself after a short idle spell
-// to give its memory back. So the spot is written down when it hides and picked up again on the next open, and
-// reopening lands exactly where you left, even in a fresh process.
+// Keep the live view during a temporary hide. The short-lived checkpoint also restores the page/chat if the
+// controller has to recreate its process during that interval. Older checkpoints start on the main dashboard.
 public partial class DashboardWindow
 {
     private const string ViewStateFile = "dashboard-view.json";
-    private static readonly TimeSpan ViewStateLifetime = TimeSpan.FromHours(12);
 
     private void SaveViewState()
     {
-        if (!pageInitialized || compactAgents || controllerPid <= 0)
+        if (!pageInitialized)
             return;
         var chat = currentPage == DashboardPage.Assistant ? assistantConversations[assistantRole] : null;
         var state = new DashboardViewState(currentPage.ToString(), assistantRole,
-            chat is { Turns.Count: > 0 } ? chat.Id : null, PageScroll.VerticalOffset, DateTimeOffset.UtcNow);
+            chat is { Turns.Count: > 0 } ? chat.Id : null, PageScroll.VerticalOffset, DateTimeOffset.UtcNow,
+            dockReturn.Pending, compactAgents, selectedAgent?.Item1, selectedAgent?.Item2);
         try { DockData.Save(ViewStateFile, state); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
@@ -31,13 +31,16 @@ public partial class DashboardWindow
     /// </summary>
     private double? RestoreViewState()
     {
-        if (pageInitialized || controllerPid <= 0)
+        if (pageInitialized)
             return null;
         var state = DockData.Read<DashboardViewState>(ViewStateFile);
-        if (state == null || DateTimeOffset.UtcNow - state.Saved > ViewStateLifetime ||
+        if (state is not { Temporary: true } || !DockReturnWindow.IsRecent(state.Saved, DateTimeOffset.UtcNow) ||
             !Enum.TryParse<DashboardPage>(state.Page, out var page) || !Enum.IsDefined(page))
             return null;
         lastDashboardPage = page;
+        compactAgents = state.Compact && page == DashboardPage.Agents;
+        dockReturn.Hide(ReturnClock() - (long)(DateTimeOffset.UtcNow - state.Saved).TotalMilliseconds);
+        if (state.CodingProvider is { } provider && !string.IsNullOrEmpty(state.CodingId)) selectedAgent = (provider, state.CodingId);
         if (state.AssistantRole >= 0 && state.AssistantRole < assistantConversations.Length)
             assistantRole = state.AssistantRole;
         if (page == DashboardPage.Assistant && state.Chat is { } id &&

@@ -23,10 +23,14 @@ public partial class DashboardWindow
 
     private OpenPanel TrackPanel(Window window)
     {
+        ForgetDockReturn();
         var panel = new OpenPanel(window);
         openPanels.Add(panel);
         agentPanel = window;
         modalOpen = true;
+        window.Deactivated += (_, _) => QueueOutsideCheck();
+        window.LostMouseCapture += (_, _) => QueueOutsideCheck();
+        window.IsVisibleChanged += (_, _) => RefreshOutsideClicks();
         window.Closing += (_, args) =>
         {
             if (panel.Locked && !closingHost)
@@ -84,6 +88,7 @@ public partial class DashboardWindow
 
     private void CloseDockSurface()
     {
+        ForgetDockReturn();
         if (compactAgents)
         {
             if (codingPanelLocked)
@@ -113,6 +118,7 @@ public partial class DashboardWindow
 
     private void RestoreDockSurface()
     {
+        if (dockReturn.Pending) return;
         if (agentPanel != null)
             return;
         if (dashboardOpen || compactAgents)

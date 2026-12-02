@@ -88,6 +88,7 @@ public partial class DashboardWindow : Window
         SourceInitialized += (_, _) =>
         {
             ConfigureWidth();
+            foregroundWatch = new DockForegroundWatch(QueueOutsideCheck, QueueOutsideClick);
             if (PresentationSource.FromVisual(this) is HwndSource source)
                 source.AddHook(HandleDashboardWheel);
         };
@@ -101,7 +102,8 @@ public partial class DashboardWindow : Window
                 return;
             if (!IsVisible)
             {
-                codingWorkspace?.Suspend();
+                RefreshOutsideClicks();
+                if (!dockReturn.Pending) codingWorkspace?.Suspend();
                 SaveViewState();
                 hiddenAt = Environment.TickCount64;
                 ReportDockVisibility(false);
@@ -115,6 +117,7 @@ public partial class DashboardWindow : Window
                 dashboardOpen = true;
             idleExit.Stop();
             lastReveal = Environment.TickCount64;
+            RefreshOutsideClicks();
             ReportDockVisibility(true);
             Dispatcher.InvokeAsync(() =>
             {
@@ -178,12 +181,8 @@ public partial class DashboardWindow : Window
             if (agentPanel != null && agentPanel != hostedWindow)
                 agentPanel.Close();
         };
-        Deactivated += (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (controllerPid == 0 && !closed && IsVisible && !IsActive && !modalOpen && Mouse.Captured == null &&
-                Environment.TickCount64 - lastReveal > 200)
-                Dismiss();
-        });
+        Deactivated += (_, _) => QueueOutsideCheck();
+        LostMouseCapture += (_, _) => QueueOutsideCheck();
         Closing += (_, args) =>
         {
             if (closingHost)
@@ -199,6 +198,8 @@ public partial class DashboardWindow : Window
         };
         Closed += (_, _) =>
         {
+            foregroundWatch?.Dispose();
+            taskbarOutsideCheck?.Stop();
             clipboardMonitor?.Dispose();
             closed = true;
             ReportDockVisibility(false);
@@ -263,6 +264,7 @@ public partial class DashboardWindow : Window
 
     internal void ShowDockDashboard()
     {
+        if (TryResumeDockSurface()) return;
         OpenMainDashboard();
         if (!IsVisible)
             Show();
@@ -271,9 +273,11 @@ public partial class DashboardWindow : Window
 
     private void SetDashboardSurface(bool visible)
     {
+        if (visible) ForgetDockReturn();
         surfaceHidden = !visible;
         DockWindowFrame.SetHidden(this, surfaceHidden);
         IsHitTestVisible = visible;
+        RefreshOutsideClicks();
     }
 
     private void ReportDockVisibility(bool visible)
@@ -455,6 +459,7 @@ public partial class DashboardWindow : Window
 
     internal void OpenMainDashboard()
     {
+        if (TryResumeDockSurface()) return;
         ParkToolPanel();
         dashboardOpen = true;
         SetDashboardSurface(true);

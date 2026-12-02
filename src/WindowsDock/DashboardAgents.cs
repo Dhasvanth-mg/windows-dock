@@ -50,6 +50,8 @@ public partial class DashboardWindow
 
     internal void OpenAgentGrid()
     {
+        if (currentPage == DashboardPage.Agents && TryResumeDockSurface()) return;
+        ForgetDockReturn();
         var selection = agentGrid?.ReadSelection() ?? (-1, (AgentProvider?)null, "");
         agentSlot = selection.Item1;
         pendingApprovals = AgentApprovals.Read();

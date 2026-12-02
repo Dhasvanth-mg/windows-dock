@@ -6,6 +6,8 @@ Windows Dock styles Explorer's taskbar in place on Windows 11 x64, build 26200 o
 
 Keep the contents of the native publish directory together and run NativeTaskbar.exe. Click or pull up on the silver-and-amber Windows Dock icon to open Dashboard. Click the icon again to close Dashboard. Use the Windows Dock notification-area menu, the dashboard's Settings page, or `--restore <controller PID>` to restore the normal appearance.
 
+Click outside the open dock panels to hide them. Return within forty seconds to keep the same page, coding pane, draft or game view. After forty seconds the main dashboard opens on Today. Hiding preserves panel locks and background jobs. Dropdowns and owned file dialogs remain usable, and an active drag finishes before the dock hides. Explicit Close buttons retain their normal behavior.
+
 Swipe sideways with two fingers over Dashboard to switch one tab at a time. Click the **Widgets** tab or scroll up with two fingers at the top of a Dashboard page to open Widgets in the same window. The pinned widget and favorites appear above the catalog.
 
 At the bottom of Coding chats and Assistants, click a section or drag the handle sideways to switch. A horizontal scroll over that handle also switches sections. Drag down to close the panel. On a tool or conversation with a Back button, drag the handle right to go back.

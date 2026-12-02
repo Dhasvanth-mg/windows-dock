@@ -55,7 +55,7 @@ internal static class DockWindowFrame
             SetWindowLongPtrW(handle, ExtendedStyle, new nint(style | Layered | ClickThrough));
             SetLayeredWindowAttributes(handle, 0, 0, 2);
         }
-        else if ((style & Layered) != 0)
+        else if ((style & (Layered | ClickThrough)) != 0)
             SetWindowLongPtrW(handle, ExtendedStyle, new nint(style & ~(Layered | ClickThrough)));
     }
 
