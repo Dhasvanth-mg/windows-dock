@@ -31,7 +31,7 @@ public partial class MainWindow
         body.Children.Add(navigation);
         var panel = new StackPanel { Margin = new Thickness(24, 18, 24, 24) };
         var scroll = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        var card = new Border { Background = StudioPanel, CornerRadius = new CornerRadius(14),
+        var card = new Border { Background = StudioPanel, CornerRadius = new CornerRadius(12),
             Margin = new Thickness(0, 4, 24, 24), Child = scroll };
         Grid.SetColumn(card, 1);
         body.Children.Add(card);

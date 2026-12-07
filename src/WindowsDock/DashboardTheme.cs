@@ -15,7 +15,7 @@ public partial class DashboardWindow
     private static readonly SolidColorBrush assistantRule = Brush("#292725");
     private static readonly SolidColorBrush assistantInk = Brush("#F2EEE7");
     private static readonly SolidColorBrush assistantSoftInk = Brush("#A69F95");
-    private static readonly SolidColorBrush assistantFaintInk = Brush("#79746C");
+    private static readonly SolidColorBrush assistantFaintInk = Brush("#8C867D");
     private static readonly SolidColorBrush controlFill = Brush("#201E1C");
     private static readonly SolidColorBrush controlSelected = Brush("#34312E");
     private static readonly SolidColorBrush onInk = Brush("#151412");

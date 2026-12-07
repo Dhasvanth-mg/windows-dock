@@ -339,12 +339,11 @@ public partial class DashboardWindow
         line.Children.Add(badge);
         var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         labels.Children.Add(Text(widget.Label, 13));
-        var detail = Text(widget.Detail, 11, AssistantFaint);
-        detail.Margin = new Thickness(0, 1, 0, 0);
-        labels.Children.Add(detail);
+        // The description stays searchable and shows on hover; the list itself is just names.
         line.Children.Add(labels);
         var button = MakeButton(line, widget.Label, widget.Action);
         button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.ToolTip = widget.Detail;
         button.Padding = new Thickness(8, 5, 9, 5);
         return button;
     }

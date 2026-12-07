@@ -33,6 +33,8 @@ public partial class DashboardWindow
             AccentButton("Document shelf", 0xE8B7, AccentFill, ShowDocumentShelf),
             AccentButton("Clipboard history", 0xE77F, AccentFill, ShowClipboardWidget)
         } };
+        foreach (var button in shortcuts.Children.OfType<FrameworkElement>())
+            button.Margin = new Thickness(0, 0, 6, 6);
         DockPanel.SetDock(shortcuts, Dock.Top);
         desk.Children.Add(shortcuts);
         desk.Children.Add(Panes((1, system), (1, ShelfPane()), (1, WallpaperPane())));

@@ -417,7 +417,7 @@ public partial class DashboardWindow
                 chats.Children.Add(HomeChatRow(chat, waiting.FirstOrDefault(item => item.Provider == chat.Provider && item.SessionId == chat.Id)));
             if (ranked.Length == 0)
             {
-                var none = Text("All quiet. Chats from Codex and Claude Code turn up here.", 12, AssistantFaint);
+                var none = Text("No coding chats yet.", 12, AssistantFaint);
                 none.TextWrapping = TextWrapping.Wrap;
                 none.Margin = new Thickness(8, 6, 8, 0);
                 chats.Children.Add(none);

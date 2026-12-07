@@ -91,7 +91,7 @@ public partial class DashboardWindow
     {
         Child = content, Background = SystemParameters.HighContrast ? SystemColors.WindowBrush : controlFill,
         BorderBrush = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Brushes.Transparent,
-        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(18, 18, 4, 18),
+        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12, 12, 4, 12),
         Padding = new Thickness(14, 9, 14, 10), HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 470
     };
 }

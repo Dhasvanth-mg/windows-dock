@@ -1,5 +1,16 @@
 # Feature tracker
 
+## Apply the Uncodixfy design rules to the dock
+
+- Status: Built, tested and photographed. Running as `artifacts/release-20261207-uncodix`.
+- Scope: Owner's request to put the dock's interface through Uncodixfy (github.com/cyxzdev/Uncodixfy), the design guidance the owner shared in another conversation on 4 December.
+- Acceptance criteria: Remove the patterns the guide bans where they appear (decorative and explanatory copy, transform animations, corners over 12 px, upper-case labels, weak muted contrast) while keeping the project's own palette and anything the owner asked for, such as the animated characters and the chat-site layout. Every page photographed before and after.
+- Implementation: The project palette stays, as the guide puts the project's own colours first. Faint text was lifted from #79746C to #8C867D for contrast on black. Explanatory notes were removed or cut to a few words: Today's empty coding chats ("No coding chats yet."), the subtitle under every widget in the catalogue (now a hover tooltip and still searchable), each assistant's tagline in the empty chat, Desk's drop zone ("Drop files here"), the wallpaper hint, and the taskbar note in Controls. Pages, panels and coding chats no longer slide in, and the confirmation strip fades in over 120 ms instead of rising. The message box and user chat bubbles went from 18 to 20 px corners to 12 px, and the legacy Studio card from 14 to 12 px. The pool table's "8 BALL" and "SCROLL TO SET POWER" are now in sentence case. Desk's shortcut buttons no longer touch. The Controls mixer now shows its volume slider straight away rather than after audio loads.
+- Kept on purpose: the characters' bobbing and the coding agents' state animations (the owner asked for animated characters), the felt gradients on the card and pool tables, the toggle switches' rounded shape, and the privacy and billing notes under the assistant's message box.
+- Verification: 296 of 296 tests pass. All eight pages and eleven panels were photographed before and after with the owner's data.
+- Limitations: The canvas editor's keyboard-shortcut hint and the game instructions were left for the session working on those areas.
+- Remaining work: None.
+
 ## Verify all commits are pushed
 
 - Status: Verified on December 6. All existing application commits are published.

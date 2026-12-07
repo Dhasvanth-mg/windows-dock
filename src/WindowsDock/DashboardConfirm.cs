@@ -7,7 +7,7 @@ using System.Windows.Media.Animation;
 
 namespace WindowsDock;
 
-// "Are you sure?" questions used to open a Windows message box over the dock. Inside the dashboard they now rise as a
+// "Are you sure?" questions used to open a Windows message box over the dock. Inside the dashboard they now fade in as a
 // strip along the bottom with the question and two buttons, and the dashboard stays usable around it. A window of
 // its own that is not inside the dashboard (the canvas editors, the poker tables) still gets a plain message box.
 public partial class DashboardWindow
@@ -67,13 +67,8 @@ public partial class DashboardWindow
         AutomationProperties.SetName(ConfirmBar, question);
         AutomationProperties.SetLiveSetting(ConfirmBar, AutomationLiveSetting.Assertive);
         ConfirmBar.PreviewKeyDown += Escape;
-        if (!SystemParameters.HighContrast)
-        {
-            var rise = new System.Windows.Media.TranslateTransform(0, 14);
-            ConfirmBar.RenderTransform = rise;
-            rise.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty,
-                new DoubleAnimation(14, 0, new Duration(TimeSpan.FromMilliseconds(160))) { EasingFunction = new QuadraticEase() });
-        }
+        if (SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast)
+            ConfirmBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, new Duration(TimeSpan.FromMilliseconds(120))));
         Dispatcher.BeginInvoke(() => accept.Focus(), System.Windows.Threading.DispatcherPriority.Input);
         return answer.Task;
 

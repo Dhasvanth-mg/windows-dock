@@ -289,9 +289,7 @@ public partial class DashboardWindow
         right.Children.Add(SettingRow("Start at sign-in", null, startup));
         right.Children.Add(SettingRow("Accent", chosenAccent.Name, AccentPicker()));
         right.Children.Add(WeatherSettings());
-        right.Children.Add(SettingRow("Taskbar", trayMode
-            ? "Tray mode is on. Ctrl+Alt+D opens coding chats from anywhere."
-            : "Pins, tray icons and auto-hide are still Windows settings.",
+        right.Children.Add(SettingRow("Taskbar", trayMode ? "Tray mode · Ctrl+Alt+D opens coding chats" : null,
             ActionButton("Taskbar settings", () => OpenTarget("ms-settings:taskbar"))));
         if (controllerPid > 0)
         {
@@ -586,6 +584,8 @@ public partial class DashboardWindow
                 status.Text = "Windows could not switch the output.";
             }
         };
+        // The slider is there from the start; Present swaps in the real reading when it arrives.
+        volume.Content = OutputSlider(lastMixer?.Percent);
         Reload();
         if (!bare)
             return Card(body);

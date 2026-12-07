@@ -320,12 +320,7 @@ public partial class DashboardWindow
         var live = new StackPanel { Margin = new Thickness(0, 6, 0, 12), Visibility = Visibility.Collapsed,
             Children = { liveFigure, liveText } };
         var welcomeFigure = PersonaPortrait(persona, 64, lively: true);
-        var welcomeBio = Text(persona.Bio, 12.5, AssistantSecondary);
-        welcomeBio.TextWrapping = TextWrapping.Wrap;
-        welcomeBio.TextAlignment = TextAlignment.Center;
-        welcomeBio.HorizontalAlignment = HorizontalAlignment.Center;
-        welcomeBio.Margin = new Thickness(0, -8, 0, 16);
-        var welcome = new StackPanel { Margin = new Thickness(24, 26, 24, 8), Children = { welcomeFigure, intro, welcomeBio, starters } };
+        var welcome = new StackPanel { Margin = new Thickness(24, 26, 24, 8), Children = { welcomeFigure, intro, starters } };
         var thread = new StackPanel { Margin = new Thickness(4, 0, 14, 4), Children = { welcome, messages, live } };
         var conversation = new ScrollViewer { Content = thread, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             PanningMode = PanningMode.VerticalOnly };
@@ -703,7 +698,7 @@ public partial class DashboardWindow
         {
             Child = new StackPanel { Children = { attachment, prompt, actions } },
             Background = ControlFill, BorderBrush = AssistantRule, BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(20), Padding = new Thickness(14, 8, 8, 8), Margin = new Thickness(0, 4, 0, 0)
+            CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 8, 8, 8), Margin = new Thickness(0, 4, 0, 0)
         };
         composerBox.MouseLeftButtonDown += (_, _) => prompt.Focus();
         prompt.GotKeyboardFocus += (_, _) => composerBox.BorderBrush = AssistantFaint;

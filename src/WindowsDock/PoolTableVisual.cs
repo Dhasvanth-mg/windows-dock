@@ -158,8 +158,8 @@ internal sealed class PoolTableVisual : FrameworkElement
         drawing.Pop();
         if (!moving && canPlay() && !current.State.BallInHand && current.State.Winner == null) DrawCue(drawing, current.Cue.Position, angle, 15 + power * 20, 1);
         else if (Animate && Now - strikeAt < .2) DrawCue(drawing, strikeOrigin, strikeAngle, 23 - Math.Sin((Now - strikeAt) / .2 * Math.PI) * 19, 1 - (Now - strikeAt) / .2);
-        CasinoArt.Text(drawing, "8 BALL", new Point(440, 18), 10, faint, centered: true);
-        CasinoArt.Text(drawing, moving ? "Balls in motion" : current.State.BallInHand ? "Place the cue ball" : "SCROLL TO SET POWER", new Point(440, 449), 9, faint, centered: true);
+        CasinoArt.Text(drawing, "8-ball", new Point(440, 18), 10, faint, centered: true);
+        CasinoArt.Text(drawing, moving ? "Balls in motion" : current.State.BallInHand ? "Place the cue ball" : "Scroll to set power", new Point(440, 449), 9, faint, centered: true);
         if (Animate && Now - winAt < 1)
         { drawing.PushOpacity(Math.Sin((Now - winAt) * Math.PI) * .7); drawing.DrawRoundedRectangle(null, new Pen(gold, 2), new Rect(12, 12, 856, 456), 25, 25); drawing.Pop(); }
         drawing.Pop();

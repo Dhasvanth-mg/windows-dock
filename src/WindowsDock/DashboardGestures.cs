@@ -332,15 +332,12 @@ public partial class DashboardWindow
         return distance.Y >= 48 && y >= x * 1.35 ? DockSwipe.Down : DockSwipe.None;
     }
 
+    // Surfaces used to slide in. They now simply appear: switching is instant, and nothing moves under the pointer.
     private static void SlideDockSurface(TranslateTransform transform, int direction, double vertical)
     {
-        if (!SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast)
-            return;
-        var property = direction == 0 ? TranslateTransform.YProperty : TranslateTransform.XProperty;
         transform.BeginAnimation(TranslateTransform.XProperty, null);
         transform.BeginAnimation(TranslateTransform.YProperty, null);
-        transform.BeginAnimation(property, new DoubleAnimation(direction == 0 ? vertical : 26 * direction, 0,
-            TimeSpan.FromMilliseconds(165)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        transform.X = transform.Y = 0;
     }
 
     // Pulling the header down puts the dashboard away, the same as pulling down on the taskbar button. It works from

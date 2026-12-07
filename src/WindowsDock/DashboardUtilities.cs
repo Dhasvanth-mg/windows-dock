@@ -41,7 +41,7 @@ public partial class DashboardWindow
                 Stroke = AssistantFaint, StrokeThickness = 1, StrokeDashArray = [4, 4], RadiusX = 10, RadiusY = 10,
                 SnapsToDevicePixels = true
             };
-            var hint = Text("Drop files or folders here to keep them handy. Drag them back out into any app.", 12, subdued);
+            var hint = Text("Drop files here", 12, subdued);
             hint.TextWrapping = TextWrapping.Wrap;
             hint.TextAlignment = TextAlignment.Center;
             hint.Margin = new Thickness(22, 0, 22, 0);
@@ -151,12 +151,9 @@ public partial class DashboardWindow
         pane.Children.Add(SectionTitle("Wallpaper"));
         if (available.Length == 0)
         {
-            var help = Text("Add a few images and switch between them from here.", 12, subdued);
-            help.TextWrapping = TextWrapping.Wrap;
-            help.Margin = new Thickness(0, 4, 0, 12);
-            pane.Children.Add(help);
             var first = ActionButton("Add images…", () => ChooseFiles(true));
             first.HorizontalAlignment = HorizontalAlignment.Left;
+            first.Margin = new Thickness(0, 6, 0, 0);
             pane.Children.Add(first);
             return pane;
         }
