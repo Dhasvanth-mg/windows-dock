@@ -1,5 +1,13 @@
 # Feature tracker
 
+## Verify all commits are pushed
+
+- Status: Verified on December 6. All existing application commits are published.
+- Scope: Refresh origin's references, check every local branch for unpublished commits and push anything pending. Record the result without changing application code.
+- Acceptance criteria: No local branch commits remain unpublished to origin, and the active branch matches its remote after any verification-note commit.
+- Verification: Fetched origin successfully. The repository has one local branch, main. There are zero local branch commits absent from origin, and main and origin/main match through `0afa45f`. The working tree contained only this request's tracker update. No application changes or tests were needed. This verification record is included in the final push under the configured owner identity.
+- Remaining work: None for application history. Confirm synchronization after publishing this record.
+
 ## Agent skill creator and canvas improvements
 
 - Status: Built, verified and deployed from `cf76018`.
