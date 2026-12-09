@@ -51,9 +51,10 @@ public partial class DashboardWindow
     private readonly Dictionary<string, DateTimeOffset> assistantPlanCooldowns = new();
     private readonly PlanSignIn planSignIn = new();
     private int assistantRole = 3;
+    internal Func<string, IReadOnlyList<(bool User, string Text)>, CancellationToken, Task<string>>? AssistantTransportOverride { get; set; }
 
     private int activeAssistantRequests;
-    private bool HasActiveWork => runningJobs.Count != 0 || planSignIn.Active != null || activeCodingRequests != 0 || activeAssistantRequests != 0;
+    private bool HasActiveWork => runningJobs.Count != 0 || planSignIn.Active != null || activeCodingRequests != 0 || activeAssistantRequests != 0 || desktopAccess.Target != null || DesktopChatVisible;
 
     private Task<PlanAccount> StartPlanSignIn(PlanAccount? account)
     {
@@ -109,16 +110,19 @@ public partial class DashboardWindow
     // The page for one assistant is built once and kept, so a reply keeps streaming while you look at another page
     // and the conversation is exactly where you left it when you come back.
     private (int Slot, FrameworkElement Page, CancellationTokenSource Lifetime)? assistantPage;
+    private readonly Dictionary<int, (FrameworkElement Page, CancellationTokenSource Lifetime)> assistantPages = [];
     private const string LearningFile = "assistant-learning.json";
 
     private FrameworkElement AssistantPageHost()
     {
         if (assistantPage is { } kept && kept.Slot == assistantRole)
             return kept.Page;
-        DiscardAssistantPage();
+        if (assistantPages.TryGetValue(assistantRole, out var cached))
+        { assistantPage = (assistantRole, cached.Page, cached.Lifetime); return cached.Page; }
         var pageLifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var page = BuildAssistantPage(pageLifetime.Token);
         assistantPage = (assistantRole, page, pageLifetime);
+        assistantPages[assistantRole] = (page, pageLifetime);
         return page;
     }
 
@@ -126,7 +130,9 @@ public partial class DashboardWindow
     {
         if (assistantPage is not { } kept)
             return;
+        if (desktopChat?.Binding.Host == kept.Page) return;
         assistantPage = null;
+        assistantPages.Remove(kept.Slot);
         kept.Lifetime.Cancel();
         kept.Lifetime.Dispose();
     }
@@ -142,6 +148,8 @@ public partial class DashboardWindow
         { if (canvasContext == null) assistantConversations[role] = value; else canvasConversations[(canvasContext.BoardId, role)] = value; }
         var tint = AssistantInk;
         var layout = new Grid();
+        var conversationHost = new ContentControl { Content = layout, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+        DesktopChatBinding? desktopBinding = null;
         var railColumn = new ColumnDefinition { Width = new GridLength(196) };
         layout.ColumnDefinitions.Add(railColumn);
         layout.ColumnDefinitions.Add(new ColumnDefinition());
@@ -260,7 +268,7 @@ public partial class DashboardWindow
             toolRow.Children.Add(QuietButton("Jobs", ShowAssistantJobs));
             toolRow.Children.Add(QuietButton("Skills", () => ShowAssistantSkills(persona)));
         }
-        toolRow.Children.Add(ScreenAccessButton(persona, window, cancellation));
+        toolRow.Children.Add(ScreenAccessButton(persona, window, cancellation, () => desktopBinding));
         // Each assistant's own quick action (web search, schedule, logs, idea jar) sits under its message box.
         if (canvasContext == null && persona.Id is ("coding" or "casual" or "research" or "housekeeping"))
         {
@@ -441,6 +449,12 @@ public partial class DashboardWindow
         var localModelStatus = "";
         var updating = false;
         var busy = false;
+        var screenRun = false;
+        var resumeTask = false;
+        var liveUpdates = new DockAgentUpdates();
+        var continueRun = QuietButton("Continue task");
+        continueRun.Visibility = Visibility.Collapsed;
+        toolRow.Children.Insert(0, continueRun);
         var sendReady = false;
         var changingFiles = false;
         var shownTurns = 40;
@@ -452,6 +466,12 @@ public partial class DashboardWindow
         var cooldownTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         cooldownTimer.Tick += (_, _) => SetBusy(busy);
         var preferred = ChatGptPlan.Load().FirstOrDefault()?.ClientId;
+        continueRun.Click += async (_, _) =>
+        {
+            if (busy) return;
+            if (string.IsNullOrWhiteSpace(prompt.Text)) prompt.Text = "Continue the task using the latest app state and my updates above.";
+            await SendAsync();
+        };
         clear.Click += (_, _) =>
         {
             restoreCanvasHistory = false;
@@ -521,7 +541,7 @@ public partial class DashboardWindow
             else
                 pending?.Cancel();
         };
-        send.Click += async (_, _) => await SendAsync();
+        send.Click += async (_, _) => await SendOrUpdateAsync();
         retryReply.Click += async (_, _) => await SendAsync(retry: true);
         attachFiles.Click += async (_, _) =>
         {
@@ -630,7 +650,13 @@ public partial class DashboardWindow
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             { status.Text = "Could not open the chat storage folder."; }
         };
-        prompt.TextChanged += (_, _) => chat.Draft = prompt.Text;
+        prompt.TextChanged += (_, _) =>
+        {
+            chat.Draft = prompt.Text;
+            liveUpdates.Editing(busy && screenRun && prompt.IsKeyboardFocusWithin && prompt.Text.Length > 0);
+        };
+        prompt.GotKeyboardFocus += (_, _) => liveUpdates.Editing(busy && screenRun && prompt.Text.Length > 0);
+        prompt.LostKeyboardFocus += (_, _) => liveUpdates.Editing(false);
         prompt.PreviewKeyDown += async (_, args) =>
         {
             if (args.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && !busy && !changingFiles && PasteScreenshot())
@@ -640,13 +666,13 @@ public partial class DashboardWindow
             {
                 args.Handled = true;
                 if (send.IsEnabled && !string.IsNullOrWhiteSpace(prompt.Text))
-                    await SendAsync();
+                    await SendOrUpdateAsync();
                 else if (!busy && !sendReady && !string.IsNullOrWhiteSpace(prompt.Text))
                     // Nothing to send with yet: show where to pick a provider rather than doing nothing.
                     modelMenu.IsOpen = true;
             }
         };
-        prompt.TextChanged += (_, _) => send.IsEnabled = sendReady && prompt.Text.Trim().Length > 0;
+        prompt.TextChanged += (_, _) => send.IsEnabled = (!busy || screenRun) && sendReady && prompt.Text.Trim().Length > 0;
         var firstShow = true;
         layout.Loaded += async (_, _) =>
         {
@@ -717,8 +743,9 @@ public partial class DashboardWindow
         prompt.GotKeyboardFocus += (_, _) => composerBox.BorderBrush = AssistantFaint;
         prompt.LostKeyboardFocus += (_, _) => composerBox.BorderBrush = AssistantRule;
         status.Margin = new Thickness(14, 5, 0, 0);
-        var footer = new DockPanel { Margin = new Thickness(12, 4, 0, 0) };
-        DockPanel.SetDock(toolRow, Dock.Right);
+        var footer = new StackPanel { Margin = new Thickness(8, 4, 0, 0) };
+        status.Margin = new Thickness(0, 5, 8, 0);
+        status.MaxHeight = 64;
         footer.Children.Add(toolRow);
         footer.Children.Add(status);
         foreach (var part in new UIElement[] { proposal, preview, composerBox, fallback, footer })
@@ -732,7 +759,16 @@ public partial class DashboardWindow
         chatPane.Children.Add(composer);
         chatPane.Children.Add(conversation);
         WatchActiveSignIn();
-        return canvasContext == null ? FillPage(layout) : layout;
+        desktopBinding = new(persona, window, conversationHost, layout,
+            () => { railLine.Visibility = Visibility.Collapsed; railColumn.Width = new GridLength(0); },
+            owner => window = owner, () => busy, () => pending?.Cancel(), async () =>
+            {
+                if (busy) return;
+                if (string.IsNullOrWhiteSpace(prompt.Text)) prompt.Text = "Continue the task from the latest app state and the live updates above. Read fresh state before acting.";
+                await SendAsync();
+            }, () => chat.Actions.Length > 0 && chat.Actions.All(action => action.Name.StartsWith("screen_", StringComparison.Ordinal)) &&
+                string.IsNullOrWhiteSpace(prompt.Text) && chat.Files.Count == 0, cancellation);
+        return canvasContext == null ? FillPage(conversationHost) : conversationHost;
 
         async Task ReloadHistoryAsync()
         {
@@ -1387,8 +1423,10 @@ public partial class DashboardWindow
                 assistantPlanCooldowns.GetValueOrDefault(account.ClientId) <= DateTimeOffset.UtcNow) &&
                 (provider != AssistantProvider.Ollama || localModels.SelectedItem is string);
             // Send lights up only when there is something to send; Stop takes its place while a reply is coming.
-            send.IsEnabled = !busy && sendReady && prompt.Text.Trim().Length > 0;
-            send.Visibility = busy ? Visibility.Collapsed : Visibility.Visible;
+            send.IsEnabled = (!busy || screenRun) && sendReady && prompt.Text.Trim().Length > 0;
+            send.Visibility = busy && !screenRun ? Visibility.Collapsed : Visibility.Visible;
+            AutomationProperties.SetName(send, screenRun ? "Update AI task" : "Send message");
+            send.ToolTip = screenRun ? "Update the task (Enter)" : "Send (Enter). Shift+Enter starts a new line.";
             if (busy && live.Visibility != Visibility.Visible)
             {
                 live.Visibility = Visibility.Visible;
@@ -1402,14 +1440,18 @@ public partial class DashboardWindow
             disconnect.IsEnabled = !busy && (accounts.SelectedItem as PlanAccount)?.Refresh.Length > 0;
             foreach (Button button in starters.Children)
                 button.IsEnabled = !busy;
-            toolRow.IsEnabled = attachment.IsEnabled = proposal.IsEnabled = !busy;
+            attachment.IsEnabled = proposal.IsEnabled = !busy;
+            foreach (Button tool in toolRow.Children) tool.IsEnabled = !busy || AutomationProperties.GetName(tool) == "Agent screen access";
+            continueRun.Visibility = resumeTask && !busy ? Visibility.Visible : Visibility.Collapsed;
             rail.IsEnabled = attachFiles.IsEnabled = !busy && !changingFiles;
             setupToggle.IsEnabled = !busy && !changingFiles;
             RefreshRetry();
             if (busy)
                 modelMenu.IsOpen = false;
-            prompt.IsReadOnly = busy || changingFiles;
+            prompt.IsReadOnly = busy && !screenRun || changingFiles;
+            prompt.Tag = screenRun ? "Update the agent while it works" : "Message " + persona.Name;
             cancel.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+            if (desktopChat is { } floating && floating.Binding == desktopBinding) floating.Refresh();
         }
 
         void RefreshRetry()
@@ -1691,6 +1733,23 @@ public partial class DashboardWindow
             attachment.Children.Add(removeContext);
         }
 
+        async Task SendOrUpdateAsync()
+        {
+            if (!busy) { await SendAsync(); return; }
+            if (!screenRun || pending?.IsCancellationRequested != false) return;
+            var update = prompt.Text.Trim();
+            if (update.Length == 0) return;
+            liveUpdates.Add(update);
+            chat.Turns.Add(new(true, update)); prompt.Clear(); RenderConversation();
+            status.Text = "Your update will guide the next step.";
+            try
+            {
+                var source = AssistantSources[chat.SourceIndex];
+                await SaveTranscriptAsync(source.Provider, assistantModels[chat.SourceIndex] ?? source.Model);
+            }
+            catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = "Update queued, but history could not be saved: " + error.Message; }
+        }
+
         async Task SendAsync(bool retry = false)
         {
             if (busy || changingFiles)
@@ -1735,6 +1794,8 @@ public partial class DashboardWindow
             var recent = retry ? chat.Turns.TakeLast(9).ToArray() : chat.Turns.TakeLast(8).Append(outgoing).ToArray();
             var requestTurns = recent.Select(turn => (turn.User, AttachmentMessage(turn))).ToArray();
             var media = new Dictionary<int, ChatMedia[]>();
+            var screenMedia = new HashSet<int>();
+            var screenLog = new List<string>();
             var selectedFallback = fallbackOptions.SelectedIndex switch
             {
                 1 => AssistantProvider.Gemini,
@@ -1749,7 +1810,9 @@ public partial class DashboardWindow
             var providerCalls = 0;
             assistantModels[index] = modelId;
             fallback.Visibility = Visibility.Collapsed;
-            using var request = BeginRequest();
+            using var request = BeginRequest(desktopAccess.AutomaticFor(persona.Id));
+            resumeTask = false;
+            var finished = false;
             try
             {
                 if (ChatMediaRequest.Supports(source.Provider))
@@ -1803,7 +1866,11 @@ public partial class DashboardWindow
                         liveText.Visibility = Visibility.Collapsed;
                         status.Text = progress;
                     }, request.Token, allowHandoff: persona.Id == "casual", desktop: desktopAccess,
-                    screenImage: ChatMediaRequest.Supports(source.Provider) ? (position, image) => media[position] = [image] : null);
+                    screenImage: ChatMediaRequest.Supports(source.Provider) ? (position, image) => { screenMedia.Add(position); media[position] = [image]; } : null,
+                    updates: screenRun ? liveUpdates : null, activity: entry => screenLog.Add(entry),
+                    clearScreenImages: () => { foreach (var position in screenMedia) media.Remove(position); screenMedia.Clear(); });
+                finished = true; resumeTask = response.Paused;
+                screenRun = false; SetBusy(true);
                 ++previewVersion;
                 liveText.Visibility = Visibility.Collapsed;
                 if (cancellation.IsCancellationRequested)
@@ -1932,6 +1999,14 @@ public partial class DashboardWindow
                 ++previewVersion;
                 liveText.Visibility = Visibility.Collapsed;
                 liveText.Text = "";
+                if (!finished && screenLog.Count > 0) resumeTask = true;
+                if (screenLog.Count > 0)
+                {
+                    chat.Turns.Add(new(false, "Screen activity:\n" + string.Join("\n", screenLog.TakeLast(24).Select(entry => "• " + entry))));
+                    if (!cancellation.IsCancellationRequested) RenderConversation();
+                    try { await SaveTranscriptAsync(usedFallback?.Provider ?? source.Provider, fallbackModel ?? modelId); }
+                    catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = "Screen activity could not be saved: " + error.Message; }
+                }
                 FinishRequest();
             }
 
@@ -1983,6 +2058,7 @@ public partial class DashboardWindow
 
             Task<string> SendToProvider(string instructions, IReadOnlyList<(bool User, string Text)> messages, CancellationToken token,
                 IReadOnlyDictionary<int, ChatMedia[]>? attachments = null, Action<string>? previewReply = null) =>
+                AssistantTransportOverride != null ? AssistantTransportOverride(instructions, messages, token) :
                 usedFallback != null ? TextModelClient.SendChat(usedFallback.Provider, fallbackModel!, fallbackKey!, messages.ToArray(),
                     token, instructions, attachments, previewReply) :
                 isPlan ? ChatGptPlan.SendAsync(account!, modelId, instructions, messages.ToArray(), token, attachments, previewReply) :
@@ -2120,10 +2196,14 @@ public partial class DashboardWindow
             }
         }
 
-        CancellationTokenSource BeginRequest()
+        CancellationTokenSource BeginRequest(bool automaticScreen = false)
         {
             pending = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             activeAssistantRequests++;
+            screenRun = automaticScreen;
+            if (automaticScreen && chat.Actions.Length > 0 && chat.Actions.All(action => action.Name.StartsWith("screen_", StringComparison.Ordinal)))
+            { chat.Actions = []; RenderProposal(); }
+            liveUpdates.Drain(); liveUpdates.Editing(false);
             busy = true;
             SetBusy(true);
             return pending;
@@ -2134,6 +2214,8 @@ public partial class DashboardWindow
             if (pending != null) activeAssistantRequests = Math.Max(0, activeAssistantRequests - 1);
             pending = null;
             busy = false;
+            screenRun = false;
+            liveUpdates.Editing(false);
             if (!cancellation.IsCancellationRequested)
             {
                 SetBusy(false);

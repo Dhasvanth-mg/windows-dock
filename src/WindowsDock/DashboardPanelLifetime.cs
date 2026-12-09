@@ -107,6 +107,7 @@ public partial class DashboardWindow
             if (dashboardLocked)
                 return;
             dashboardOpen = false;
+            desktopChat?.Window.Close();
             if (agentPanel is { } active && !openPanels.Any(panel => panel.Window == active && panel.Locked))
                 ParkToolPanel();
             foreach (var item in openPanels.Where(panel => !panel.Locked).ToArray())

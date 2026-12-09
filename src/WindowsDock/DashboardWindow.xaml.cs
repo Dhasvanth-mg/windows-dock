@@ -283,7 +283,7 @@ public partial class DashboardWindow : Window
     private void ReportDockVisibility(bool visible)
     {
         if (controllerPid > 0)
-            DockTaskbar.ReportVisibility(controllerPid, visible);
+            DockTaskbar.ReportVisibility(controllerPid, !closed && (visible || DesktopChatVisible));
     }
 
     private void AddTab(DashboardPage page, string label)

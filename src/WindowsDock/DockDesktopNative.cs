@@ -54,11 +54,29 @@ internal static class DockDesktopNative
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception) { return false; }
     }
 
+    internal static bool WithinScope(DesktopTarget root, DesktopTarget current)
+    {
+        if (root.ProcessId != current.ProcessId) return false;
+        GetWindowThreadProcessId((nint)root.Handle, out var process);
+        if (process != root.ProcessId) return false;
+        var handle = (nint)current.Handle;
+        for (var depth = 0; handle != 0 && depth < 32; depth++, handle = GetWindow(handle, 4))
+        {
+            GetWindowThreadProcessId(handle, out process);
+            if (process != root.ProcessId) return false;
+            if (handle == (nint)root.Handle) return true;
+        }
+        return false;
+    }
+
     internal static DesktopObservation Observe(DesktopTarget target, bool image, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var currentTarget = Target((nint)target.Handle);
         if (currentTarget == null || currentTarget.ProcessId != target.ProcessId) throw new InvalidOperationException("The shared app closed. Select an app again.");
+        var popup = Target(GetForegroundWindow());
+        if (popup == null || !WithinScope(target, popup)) popup = Target(GetLastActivePopup((nint)target.Handle));
+        if (popup != null && WithinScope(target, popup)) currentTarget = popup;
         target = currentTarget;
         if (target.Bounds.Width * target.Bounds.Height > 16_000_000) throw new InvalidOperationException("Resize the shared window before reading it.");
         var ratio = Math.Min(1, Math.Min(1440 / target.Bounds.Width, 1000 / target.Bounds.Height));
@@ -121,7 +139,7 @@ internal static class DockDesktopNative
                         var toggles = element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle);
                         result.Add((new("e" + result.Count, name, state.ControlType.ProgrammaticName, local,
                             element.TryGetCurrentPattern(InvokePattern.Pattern, out _), set,
-                            toggles, value, string.Join(",", element.GetRuntimeId()), toggles ? ((TogglePattern)toggle).Current.ToggleState.ToString() : null), element));
+                            toggles, value, string.Join(",", element.GetRuntimeId()), toggles ? ((TogglePattern)toggle).Current.ToggleState.ToString() : null, state.HasKeyboardFocus), element));
                     }
                 }
                 var children = new List<AutomationElement>();
@@ -191,11 +209,13 @@ internal static class DockDesktopNative
                 break;
             case "screen_type":
                 if (AutomationElement.FocusedElement?.Current.IsPassword == true) throw new InvalidOperationException("Enter passwords yourself.");
-                foreach (var character in DockDesktopSession.InputText(args))
+                foreach (var chunk in DockDesktopSession.InputText(args).Chunk(16))
                 {
                     token.ThrowIfCancellationRequested(); CheckForeground(observation.Target);
-                    if (character == '\n') Send([Key(13, false), Key(13, true)]);
-                    else Send([Unicode(character, false), Unicode(character, true)]);
+                    if (AutomationElement.FocusedElement?.Current.IsPassword == true) throw new InvalidOperationException("Enter passwords yourself.");
+                    Send(chunk.SelectMany(character => character == '\n' ? new[] { Key(13, false), Key(13, true) } :
+                        new[] { Unicode(character, false), Unicode(character, true) }).ToArray());
+                    if (token.WaitHandle.WaitOne(10)) token.ThrowIfCancellationRequested();
                 }
                 break;
             case "screen_keys":
@@ -256,6 +276,8 @@ internal static class DockDesktopNative
     [DllImport("user32")] private static extern bool PrintWindow(nint window, nint dc, uint flags);
     [DllImport("user32")] private static extern bool SetForegroundWindow(nint window);
     [DllImport("user32")] private static extern nint GetForegroundWindow();
+    [DllImport("user32")] private static extern nint GetWindow(nint window, uint relationship);
+    [DllImport("user32")] private static extern nint GetLastActivePopup(nint window);
     [DllImport("user32")] private static extern int GetSystemMetrics(int index);
     [DllImport("user32")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32")] private static extern nint WindowFromPoint(NativePoint point);

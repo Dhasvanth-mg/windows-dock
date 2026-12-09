@@ -13,17 +13,16 @@ namespace WindowsDock;
 public partial class DashboardWindow
 {
     private readonly DockDesktopSession desktopAccess = new();
-    private Guid desktopOwner;
+    private sealed record ScreenControlSettings(bool Automatic = true, bool UntilStopped = true, bool KeepChat = true);
     private bool desktopHooks;
     private bool desktopHotkey;
     private const int DesktopStopKey = 0x5343;
     private HwndSource? desktopSource;
     private HwndSourceHook? desktopHook;
 
-    private Button ScreenAccessButton(AssistantPersona persona, Window host, CancellationToken cancellation)
+    private Button ScreenAccessButton(AssistantPersona persona, Window host, CancellationToken cancellation, Func<DesktopChatBinding?> chat)
     {
-        var identity = Guid.NewGuid();
-        var button = QuietButton("Screen access", () => ShowScreenAccess(persona, host, identity));
+        var button = QuietButton("Screen access", () => ShowScreenAccess(persona, desktopChat is { } floating && floating.Binding == chat() ? floating.Window : host, chat()));
         AutomationProperties.SetName(button, "Agent screen access");
         void Refresh()
         {
@@ -31,7 +30,7 @@ public partial class DashboardWindow
             Dispatcher.BeginInvoke(() =>
             {
                 var enabled = desktopAccess.Allows(persona.Id);
-                button.Content = enabled ? "Screen: " + desktopAccess.Target?.App : "Screen access";
+                button.Content = enabled ? (desktopAccess.AutomaticFor(persona.Id) ? "AI: " : "Screen: ") + desktopAccess.Target?.App : "Screen access";
                 button.Foreground = enabled ? good : AssistantSecondary;
                 button.ToolTip = enabled ? "Sharing one app window. Ctrl+Alt+Pause stops access." : "Choose a window this agent can read and control";
             });
@@ -40,7 +39,6 @@ public partial class DashboardWindow
         cancellation.Register(() =>
         {
             desktopAccess.Changed -= Refresh;
-            if (desktopOwner == identity) desktopAccess.Stop();
         });
         Refresh();
         return button;
@@ -56,6 +54,7 @@ public partial class DashboardWindow
             {
                 if (desktopAccess.Target == null && desktopHotkey)
                 { UnregisterDesktopHotKey(new WindowInteropHelper(this).Handle, DesktopStopKey); desktopHotkey = false; }
+                if (releaseWhenIdle && !IsVisible && !HasActiveWork) idleExit.Start(); else idleExit.Stop();
             });
         };
         desktopSource = HwndSource.FromHwnd(new WindowInteropHelper(this).EnsureHandle());
@@ -67,16 +66,17 @@ public partial class DashboardWindow
         desktopSource?.AddHook(desktopHook);
         Closed += (_, _) =>
         {
+            desktopChat?.Window.Close();
             desktopAccess.Dispose();
             if (desktopHotkey) UnregisterDesktopHotKey(new WindowInteropHelper(this).Handle, DesktopStopKey);
             if (desktopSource is { IsDisposed: false }) desktopSource.RemoveHook(desktopHook);
         };
     }
 
-    private void ShowScreenAccess(AssistantPersona persona, Window owner, Guid identity)
+    private void ShowScreenAccess(AssistantPersona persona, Window owner, DesktopChatBinding? chat)
     {
         EnsureDesktopHooks();
-        var window = new Window { Owner = owner, Title = "Screen access", Width = 540, Height = 600,
+        var window = new Window { Owner = owner, Title = "Screen access", Width = 540, Height = 690,
             WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false,
             Topmost = true, WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = assistantShell,
             Foreground = AssistantInk, FontFamily = FontFamily, FontSize = FontSize };
@@ -87,10 +87,18 @@ public partial class DashboardWindow
         var heading = new DockPanel();
         var close = IconButton(0xE711, "Close screen access", window.Close); DockPanel.SetDock(close, Dock.Right); heading.Children.Add(close);
         heading.Children.Add(Text("Screen access · " + persona.Name, 17, AssistantInk, true)); top.Children.Add(heading);
-        var note = Text("Share one app window. Images go to image-capable models; other models can read its controls. Access expires after 15 minutes.", 12, AssistantSecondary);
+        var note = Text("Choose an app for this agent to work in.", 12, AssistantSecondary);
         note.TextWrapping = TextWrapping.Wrap; note.Margin = new Thickness(0, 12, 0, 12); top.Children.Add(note);
         var targets = new ComboBox { DisplayMemberPath = nameof(DesktopTarget.Label) };
         AutomationProperties.SetName(targets, "Shared app window"); top.Children.Add(Labeled("App window", targets));
+        var saved = DockData.Read<ScreenControlSettings>("screen-control-settings.json") ?? new();
+        var automatic = new CheckBox { Content = "AI mode · run the task without step approvals", IsChecked = saved.Automatic, Margin = new Thickness(0, 10, 0, 6) };
+        var untilStopped = new CheckBox { Content = "Keep access until I stop it", IsChecked = saved.UntilStopped, Margin = new Thickness(0, 0, 0, 6) };
+        var keepChat = new CheckBox { Content = "Keep chat visible beside the app", IsChecked = saved.KeepChat, Margin = new Thickness(0, 0, 0, 6) };
+        AutomationProperties.SetName(automatic, "AI mode automatic screen control");
+        AutomationProperties.SetName(untilStopped, "Keep screen access until stopped");
+        AutomationProperties.SetName(keepChat, "Keep AI chat visible");
+        top.Children.Add(automatic); top.Children.Add(untilStopped); top.Children.Add(keepChat);
         var feedback = Text("", 12, AssistantSecondary); feedback.TextWrapping = TextWrapping.Wrap;
         feedback.Margin = new Thickness(0, 8, 0, 8);
         var actions = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -106,7 +114,7 @@ public partial class DashboardWindow
         top.Children.Add(Text("Ctrl+Alt+Pause stops further screen actions.", 11, AssistantSecondary));
         window.Content = body;
         refresh.Click += (_, _) => LoadTargets();
-        enable.Click += (_, _) =>
+        enable.Click += async (_, _) =>
         {
             try
             {
@@ -116,8 +124,14 @@ public partial class DashboardWindow
                     desktopHotkey = RegisterDesktopHotKey(new WindowInteropHelper(this).Handle, DesktopStopKey, 0x4003, 0x13);
                     if (!desktopHotkey) throw new InvalidOperationException("The stop shortcut is already in use. Free Ctrl+Alt+Pause and try again.");
                 }
-                desktopOwner = identity; desktopAccess.Allow(persona.Id, target);
-                feedback.Text = "Sharing “" + target.Title + "”. The agent proposes actions for review.";
+                var settings = new ScreenControlSettings(automatic.IsChecked == true, untilStopped.IsChecked == true, keepChat.IsChecked == true);
+                DockData.Save("screen-control-settings.json", settings);
+                desktopAccess.Allow(persona.Id, target, settings.Automatic, settings.UntilStopped);
+                feedback.Text = "Sharing “" + target.Title + "”. " + (settings.Automatic ? "The agent can continue the task automatically." : "Actions appear for review.") +
+                    (settings.UntilStopped ? " Access stays on until stopped." : " Access expires in 15 minutes.");
+                if (settings.Automatic && settings.KeepChat && chat != null)
+                { window.Close(); OpenDesktopChat(chat); HideForReturn(); }
+                if (settings.Automatic && chat?.PendingScreenTask() == true && !chat.Busy()) await chat.Continue();
             }
             catch (Exception error) when (DockActions.IsActionError(error))
             {
@@ -151,7 +165,7 @@ public partial class DashboardWindow
         void LoadTargets()
         {
             var windows = DockDesktopNative.Windows(); targets.ItemsSource = windows;
-            targets.SelectedItem = windows.FirstOrDefault(item => item.Handle == desktopAccess.Target?.Handle);
+            targets.SelectedItem = windows.FirstOrDefault(item => item.Handle == desktopAccess.Root?.Handle);
             if (targets.SelectedIndex < 0 && windows.Length > 0) targets.SelectedIndex = 0;
             feedback.Text = desktopAccess.Allows(persona.Id) ? "Access is enabled for this agent." : "Access is off.";
         }
