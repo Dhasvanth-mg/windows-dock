@@ -13,7 +13,8 @@ namespace WindowsDock;
 internal sealed record SavedTurn(bool User, string Text, ChatFile[]? Files = null, AssistantContext? Context = null,
     string[]? OutputFiles = null, string? ReplyProvider = null);
 internal sealed record SavedChat(Guid Id, string Persona, string Title, DateTimeOffset Updated, SavedTurn[] Turns,
-    AssistantProvider? Provider = null, string? Model = null, bool Pinned = false, string? Folder = null, bool Hidden = false);
+    AssistantProvider? Provider = null, string? Model = null, bool Pinned = false, string? Folder = null, bool Hidden = false,
+    Guid? Canvas = null);
 internal sealed record ChatFile(Guid Id, string Name, string? MediaType, string? Text);
 internal sealed record PickedChatFile(ChatFile File, byte[] Bytes);
 internal sealed record ChatMedia(string Name, string MediaType, byte[] Bytes)
@@ -139,7 +140,7 @@ internal static class DockChats
                 throw new ArgumentException("Choose a saved message to branch from.");
             var turns = original.Turns.Take(through).Select(turn => turn with { OutputFiles = null }).ToArray();
             var branch = new SavedChat(Guid.NewGuid(), original.Persona, CleanLabel($"Branch of {original.Title}", 100),
-                DateTimeOffset.UtcNow, turns, original.Provider, original.Model, Folder: original.Folder);
+                DateTimeOffset.UtcNow, turns, original.Provider, original.Model, Folder: original.Folder, Canvas: original.Canvas);
             if (turns.Length == 0)
                 return branch;
             var stage = EnsureDirectory(Path.Combine(root, $".branch-{branch.Id:N}"));

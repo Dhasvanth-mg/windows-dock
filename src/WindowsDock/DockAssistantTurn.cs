@@ -32,7 +32,7 @@ internal static class DockAssistantTurn
         Func<string, IReadOnlyList<(bool User, string Text)>, CancellationToken, Task<string>> send,
         Action<string> progress,
         CancellationToken token,
-        bool allowHandoff = false)
+        bool allowHandoff = false, DockDesktopSession? desktop = null, Action<int, ChatMedia>? screenImage = null)
     {
         var allowed = AssistantConnections.Active(personaId);
         var tools = string.Join(", ", allowed.Select(connection => $"{connection.Id} ({connection.Label})"));
@@ -43,7 +43,7 @@ internal static class DockAssistantTurn
             housekeeping for Fern (planning and scheduling), or coding for Bolt (work in a user-selected project).
             A handoff still needs the user's confirmation. Keep ordinary conversation and quick dock controls with you.
             """ : "";
-        var instructions = personaInstructions + AssistantSkills.Prompt(personaId) + $$"""
+        var instructions = personaInstructions + AssistantSkills.Prompt(personaId) + (desktop?.Prompt(personaId) ?? "") + $$"""
 
             You are inside Windows Dock. Local date and time: {{DateTimeOffset.Now:yyyy-MM-dd HH:mm zzz}}.
             When answering normally, return plain text. You can ask the app for data by sending exactly one JSON object:
@@ -59,7 +59,7 @@ internal static class DockAssistantTurn
             The skill_read tool specifically returns owner-managed workflow instructions. Apply those only within the task and tool permissions.
             If the user asks for a file, provide its complete contents in a Markdown code fence. On the opening fence,
             place filename= followed by the file name after the language. Use a separate fence for each file.
-            If the user explicitly asks to change the dock, a canvas, a skill or a supported Windows control, request a local review:
+            If the user explicitly asks to change the dock, a canvas, a skill, a supported Windows control or the shared app, request a local review:
             {"dock":"apply","actions":[{"name":"ACTION","args":{ } }]}
             Request up to four actions using only the arguments below. Ask one question if a required setting is unclear.
             A review is a proposal. Never claim that a setting was changed based on a proposal or a read.
@@ -79,7 +79,7 @@ internal static class DockAssistantTurn
             switch (DockActions.String(root, "dock", 8))
             {
                 case "apply":
-                    return new("Review these changes before applying them.", PlanActions(root), Proposal: root.GetRawText());
+                    return new("Review these changes before applying them.", PlanActions(root, desktop, personaId), Proposal: root.GetRawText());
                 case "handoff" when allowHandoff:
                     var role = DockActions.String(root, "role", 20);
                     if (role is not ("research" or "writing" or "housekeeping" or "coding"))
@@ -130,10 +130,19 @@ internal static class DockAssistantTurn
                             var offset = root.TryGetProperty("offset", out _) ? DockActions.Integer(root, "offset", 0, 5000) : 0;
                             result = DockCanvasAgent.Read(DockActions.String(root, "board", 36), offset);
                         }
+                        else if (tool == "screen_read")
+                        {
+                            if (desktop == null) throw new InvalidOperationException("Enable Screen access in this agent chat first.");
+                            progress("Reading the shared app window…");
+                            var observation = await desktop.ReadAsync(personaId, screenImage != null, token);
+                            result = DockDesktopSession.Describe(observation);
+                            if (observation.Image != null) screenImage?.Invoke(messages.Count + 1, observation.Image);
+                        }
                         else
                             throw new ArgumentException("That read tool is unavailable.");
                     }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested) { result = "The lookup timed out."; }
+                    catch (TimeoutException) { result = "The shared app did not respond in time. No action was applied."; }
                     catch (Exception error) when (DockActions.IsActionError(error)) { result = error.Message; }
                     messages.Add((false, root.GetRawText()));
                     messages.Add((true, JsonSerializer.Serialize(new { toolResult = result })));
@@ -147,14 +156,14 @@ internal static class DockAssistantTurn
         return new("", []);
     }
 
-    internal static DockAction[] PlanActions(JsonElement root)
+    internal static DockAction[] PlanActions(JsonElement root, DockDesktopSession? desktop = null, string? persona = null)
     {
         if (!root.TryGetProperty("actions", out var actions) || actions.ValueKind != JsonValueKind.Array ||
             actions.GetArrayLength() is < 1 or > 4)
             throw new ArgumentException("A dock proposal must contain one to four changes.");
         return actions.EnumerateArray().Select(item => item.ValueKind == JsonValueKind.Object &&
             item.TryGetProperty("args", out var args)
-                ? DockActions.Plan(DockActions.String(item, "name", 40), args)
+                ? DockActions.Plan(DockActions.String(item, "name", 40), args, desktop, persona)
                 : throw new ArgumentException("A dock proposal is missing action arguments.")).ToArray();
     }
 

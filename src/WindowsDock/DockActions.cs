@@ -43,10 +43,13 @@ internal static class DockActions
         Widget IDs: audio, audio-presets, meetings, clipboard, github, workspaces, downloads, focus, notifications, assistant, activity, jobs.
         """ + "\n" + DockCanvasAgent.Guide;
 
-    internal static DockAction Plan(string name, JsonElement args)
+    internal static DockAction Plan(string name, JsonElement args, DockDesktopSession? desktop = null, string? persona = null)
     {
         if (args.ValueKind != JsonValueKind.Object)
             throw new ArgumentException("Dock action arguments must be an object.");
+        if (name.StartsWith("screen_", StringComparison.Ordinal))
+            return desktop != null && persona != null ? desktop.Plan(name, args, persona) :
+                throw new ArgumentException("Enable screen access in the agent chat before requesting screen actions.");
         switch (name)
         {
             case "canvas_create":

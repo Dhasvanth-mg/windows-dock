@@ -1,5 +1,24 @@
 # Feature tracker
 
+## Launch the latest dock
+
+- Status: Launched the verified Uncodixfy release `0.9.1400`.
+- Scope: Launch the newest stable build and open Dashboard. The registered startup target is the earlier skill/canvas release, while the tracker records a newer verified Uncodixfy release.
+- Acceptance criteria: The latest verified native dock runs with one controller, its monitor and Dashboard. Open Dashboard and verify the actual executable and native appearance. Preserve the owner's running apps and external MCP connections.
+- Outcome: All 433 manifest file hashes passed. Controller 39392 attached the native dock to the existing Explorer 23008 from `artifacts/release-20261207-uncodix/WindowsDock-win-x64/payload`. Its Dashboard visibility event confirmed the dashboard opened. Startup now points to this newer stable release. External MCP processes were preserved. Evidence is under `artifacts/canvas-agents-20261207/launch-result.json` and the launch logs.
+- Remaining work: None for the launch request. Continue the canvas-chat and screen-access increment below.
+
+## Chat with agents on the canvas and give them screen access
+
+- Status: Built and verified on December 9. Packaging the stable increment.
+- Scope: Add agent chat inside the Miro-style canvas so the owner and agents can actively edit the same board. Add useful, explicit screen-reading and control capabilities for the dock's agents.
+- Acceptance criteria: Canvas chat stays with its board and can read the current board, discuss selections and propose edits without leaving the editor. Accepted edits appear on the board, retain undo and protect locks and unsent drafts. Screen access has a clear enabled state, target context, review for actions and a way to stop. Verify screenshots/element reads and permitted pointer/keyboard actions against an isolated test window, protect typing targets and stale actions, and preserve tool permissions and provider capability limits. Keep the feature native and inactive when unused.
+- Implementation: The canvas has an Agents/Properties sidebar with four cached agent chats, board-specific saved history, independent drafts, attachments and the existing provider/model picker. Each send refreshes the board and selection context. Reviewed edits refresh the board without leaving the chat and retain undo, locks and conflict protection. Handoffs retain their board and provider context. Apply and continue requests another step while preserving an unsent draft. Active requests prevent idle exit and hidden pages stop their UI timers.
+- Screen access: An explicit, temporary grant shares one selected app with one persona. On-demand native reads provide bounded accessibility controls, values and toggle states, with an in-memory window image for supported providers. Reviewed actions include accessible invoke/text/toggle, pointer clicks/drag/scroll and app keyboard input. Fresh observation IDs, role and target checks, a fifteen-minute grant, sixty-second observations, cancellation and a global Ctrl+Alt+Pause stop protect pending actions. Pointer input checks window coverage and foreground ownership. Password controls are excluded from accessibility reads. No new package, background screen polling or screenshot persistence was added.
+- Verification: The Release build has no warnings. All 323 tests pass, including model/tool/image-index routing with deterministic providers, grant isolation and revocation, in-flight cancellation, stale observations and moved windows, coordinate and shortcut validation, fresh board context, reviewed edits/undo and board history storage/branch compatibility. The isolated WPF workflow passed agent switching and draft retention, board-only history, new-chat retention, reviewed in-place board edits, undo/redo and reopening. A separate fixture process passed image capture, password exclusion, accessible text/invoke/toggle, pointer click and keyboard text entry. The actual Screen access dialog enabled, previewed and stopped access. Rendered images were inspected. Evidence: `artifacts/canvas-agents-20261207/ui-check-6` and `test-results/canvas-desktop-final.trx`.
+- Limits: No live paid-provider request or input into the owner's apps was sent. Hardware-accelerated/protected windows, mixed DPI, physical drag/scroll behavior and elevated apps remain environment-specific verification limits. Text-only providers receive controls rather than images. Stopping prevents further actions but cannot undo an action already accepted by an app. External MCP clients do not inherit screen grants and background coding jobs keep their existing workspace boundary.
+- Remaining work: Commit and push this milestone, publish from its source snapshot, deploy it and verify the native taskbar and startup entry.
+
 ## Apply the Uncodixfy design rules to the dock
 
 - Status: Built, tested and photographed. Running as `artifacts/release-20261207-uncodix`.

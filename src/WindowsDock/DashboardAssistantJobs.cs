@@ -376,9 +376,10 @@ public partial class DashboardWindow
             {
                 token.ThrowIfCancellationRequested();
                 try { results.Add(await action.Execute(token)); }
-                catch (Exception error) when (DockActions.IsActionError(error))
+                catch (Exception error) when (DockActions.IsActionError(error) || error is TimeoutException)
                 {
                     results.Add($"{action.Preview}: {error.Message}");
+                    if (action.Name.StartsWith("screen_", StringComparison.Ordinal)) break;
                 }
             }
         }

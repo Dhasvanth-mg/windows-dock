@@ -28,7 +28,10 @@ public partial class DashboardWindow
     private static bool CanvasInputHandlesEscape(object source)
     {
         for (var node = source as DependencyObject; node != null; node = node is Visual ? VisualTreeHelper.GetParent(node) : LogicalTreeHelper.GetParent(node))
+        {
+            if (node is FrameworkElement element && AutomationProperties.GetAutomationId(element) == "CanvasAgentChat") return true;
             if (node is TextBox box && AutomationProperties.GetName(box) is "Edit canvas text" or "Search this canvas") return true;
+        }
         return false;
     }
 
@@ -45,7 +48,7 @@ public partial class DashboardWindow
         var library = fromLibrary || desk == null;
         Action back = library ? ShowProjectCanvases : () => ShowDeskspaces(desk);
         var layout = new DockPanel();
-        var (window, _, _) = CreateDockPanel(board.Name, "Project canvas", 1120, 0xE7C3, accent,
+        var (window, _, panelCancellation) = CreateDockPanel(board.Name, "Project canvas", 1120, 0xE7C3, accent,
             backAction: back, backLabel: library ? "Back to canvases" : "Back to deskspace", body: layout, height: 665, expandable: true);
         var viewport = new Grid { ClipToBounds = true, Background = assistantInset, Focusable = true };
         AutomationProperties.SetName(viewport, "Project canvas drawing surface");
@@ -220,10 +223,34 @@ public partial class DashboardWindow
         scale.Changed += (_, _) => DrawMinimap();
         pan.Changed += (_, _) => DrawMinimap();
 
-        DockPanel.SetDock(side, Dock.Right);
-        layout.Children.Add(side);
+        var right = new DockPanel { Width = 420, Margin = new Thickness(12, 0, 0, 0) };
+        side.Width = double.NaN; side.Margin = new Thickness(0);
+        var rightBody = new Grid();
+        rightBody.Children.Add(side);
+        var agentChat = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Stretch };
+        AutomationProperties.SetAutomationId(agentChat, "CanvasAgentChat");
+        rightBody.Children.Add(agentChat);
+        var chatMode = DockData.Read<Dictionary<Guid, bool>>("canvas-chat-visible.json")?.GetValueOrDefault(boardId, true) ?? true;
+        var mode = Segmented("Canvas sidebar", ["Agents", "Properties"], chatMode ? 0 : 1, index => SetMode(index == 0));
+        mode.Margin = new Thickness(0, 0, 0, 10);
+        DockPanel.SetDock(mode, Dock.Top); right.Children.Add(mode); right.Children.Add(rightBody);
+        DockPanel.SetDock(right, Dock.Right); layout.Children.Add(right);
         layout.Children.Add(viewport);
+        SetMode(chatMode);
         scale.Changed += (_, _) => zoomLabel.Text = $"{scale.ScaleX * 100:0}%";
+
+        void SetMode(bool agents)
+        {
+            if (agents && agentChat.Content == null)
+                agentChat.Content = BuildCanvasChat(window, boardId, () => selection.ToArray(), QueueBoardRefresh, panelCancellation);
+            side.Visibility = agents ? Visibility.Collapsed : Visibility.Visible;
+            agentChat.Visibility = agents ? Visibility.Visible : Visibility.Collapsed;
+            right.Width = agents ? 420 : 262;
+            try { DockData.Update<Dictionary<Guid, bool>>("canvas-chat-visible.json", saved =>
+                { saved ??= []; saved[boardId] = agents; return saved; }); }
+            catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = error.Message; }
+        }
 
         void MarkTools()
         {
@@ -408,7 +435,7 @@ public partial class DashboardWindow
         };
         window.PreviewKeyDown += (_, args) =>
         {
-            if (Keyboard.FocusedElement is TextBoxBase)
+            if (Keyboard.FocusedElement is TextBoxBase || right.IsKeyboardFocusWithin)
                 return;
             if (args.Key == Key.Space && Keyboard.Modifiers == ModifierKeys.None)
             { spacePan = true; MarkTools(); }

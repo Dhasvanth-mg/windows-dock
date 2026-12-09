@@ -52,7 +52,8 @@ public partial class DashboardWindow
     private readonly PlanSignIn planSignIn = new();
     private int assistantRole = 3;
 
-    private bool HasActiveWork => runningJobs.Count != 0 || planSignIn.Active != null || activeCodingRequests != 0;
+    private int activeAssistantRequests;
+    private bool HasActiveWork => runningJobs.Count != 0 || planSignIn.Active != null || activeCodingRequests != 0 || activeAssistantRequests != 0;
 
     private Task<PlanAccount> StartPlanSignIn(PlanAccount? account)
     {
@@ -130,13 +131,16 @@ public partial class DashboardWindow
         kept.Lifetime.Dispose();
     }
 
-    private FrameworkElement BuildAssistantPage(CancellationToken cancellation)
+    private FrameworkElement BuildAssistantPage(CancellationToken cancellation) => BuildAssistantConversation(cancellation, assistantRole, this, null);
+
+    private FrameworkElement BuildAssistantConversation(CancellationToken cancellation, int slot, Window window, CanvasAssistantContext? canvasContext)
     {
-        var slot = assistantRole;
         var persona = AssistantPersonas.All[slot];
-        var chat = assistantConversations[slot];
+        var chat = GetChat(slot);
+        AssistantConversation GetChat(int role) => canvasContext == null ? assistantConversations[role] : CanvasConversation(canvasContext.BoardId, role);
+        void KeepChat(int role, AssistantConversation value)
+        { if (canvasContext == null) assistantConversations[role] = value; else canvasConversations[(canvasContext.BoardId, role)] = value; }
         var tint = AssistantInk;
-        Window window = this;
         var layout = new Grid();
         var railColumn = new ColumnDefinition { Width = new GridLength(196) };
         layout.ColumnDefinitions.Add(railColumn);
@@ -159,8 +163,7 @@ public partial class DashboardWindow
         {
             var shown = railLine.Visibility == Visibility.Visible;
             railLine.Visibility = shown ? Visibility.Collapsed : Visibility.Visible;
-            railColumn.Width = shown ? new GridLength(0) :
-                new GridLength(window.Width < 650 ? 145 : 196);
+            railColumn.Width = shown ? new GridLength(0) : new GridLength(canvasContext != null ? 130 : window.Width < 650 ? 145 : 196);
         });
         historyToggle.Margin = new Thickness(0, 0, 6, 0);
         toolbar.Children.Add(historyToggle);
@@ -205,7 +208,7 @@ public partial class DashboardWindow
         detailsCard.Visibility = Visibility.Collapsed;
         DockPanel.SetDock(detailsCard, Dock.Top);
         chatPane.Children.Add(detailsCard);
-        if (window.Width < 650)
+        if (window.Width < 650 || canvasContext != null)
         {
             railLine.Visibility = Visibility.Collapsed;
             railColumn.Width = new GridLength(0);
@@ -246,17 +249,20 @@ public partial class DashboardWindow
         };
         setupToggle.Click += (_, _) => modelMenu.IsOpen = !modelMenu.IsOpen;
         var availableSources = AssistantConnections.For(persona.Id);
-        if (availableSources.Length > 0)
+        if (availableSources.Length > 0 && canvasContext == null)
         {
             var connections = QuietButton("Connections", () => ShowAssistantConnections(persona));
             AutomationProperties.SetName(connections, "MCP connections");
             toolRow.Children.Add(connections);
         }
-        var jobs = QuietButton("Jobs", ShowAssistantJobs);
-        toolRow.Children.Add(jobs);
-        toolRow.Children.Add(QuietButton("Skills", () => ShowAssistantSkills(persona)));
+        if (canvasContext == null)
+        {
+            toolRow.Children.Add(QuietButton("Jobs", ShowAssistantJobs));
+            toolRow.Children.Add(QuietButton("Skills", () => ShowAssistantSkills(persona)));
+        }
+        toolRow.Children.Add(ScreenAccessButton(persona, window, cancellation));
         // Each assistant's own quick action (web search, schedule, logs, idea jar) sits under its message box.
-        if (persona.Id is "coding" or "casual" or "research" or "housekeeping")
+        if (canvasContext == null && persona.Id is ("coding" or "casual" or "research" or "housekeeping"))
         {
             var quick = QuietButton(AssistantQuickLabel(persona), () => OpenAssistantQuickAction(slot));
             toolRow.Children.Add(quick);
@@ -439,6 +445,7 @@ public partial class DashboardWindow
         var changingFiles = false;
         var shownTurns = 40;
         SavedChat[] savedChats = [];
+        var restoreCanvasHistory = canvasContext != null;
         var showHiddenChats = false;
         Guid? renamingChat = null, deletingChat = null;
         var catalog = new Dictionary<string, PlanModel[]>();
@@ -447,6 +454,7 @@ public partial class DashboardWindow
         var preferred = ChatGptPlan.Load().FirstOrDefault()?.ClientId;
         clear.Click += (_, _) =>
         {
+            restoreCanvasHistory = false;
             SwitchChat(new AssistantConversation { SourceIndex = chat.SourceIndex });
         };
         actions.Children.Add(attachFiles);
@@ -647,8 +655,8 @@ public partial class DashboardWindow
             // was away: a draft from search or the idea jar, attached logs or lookups, or a conversation reopened.
             if (!firstShow && !busy && !changingFiles)
             {
-                if (!ReferenceEquals(chat, assistantConversations[slot]))
-                    SwitchChat(assistantConversations[slot]);
+                if (!ReferenceEquals(chat, GetChat(slot)))
+                    SwitchChat(GetChat(slot));
                 else
                 {
                     if (prompt.Text != chat.Draft)
@@ -670,6 +678,11 @@ public partial class DashboardWindow
         {
             modelMenu.IsOpen = false;
             cooldownTimer.Stop();
+        };
+        layout.IsVisibleChanged += (_, _) =>
+        {
+            if (layout.IsVisible && !cancellation.IsCancellationRequested) cooldownTimer.Start();
+            else { cooldownTimer.Stop(); modelMenu.IsOpen = false; }
         };
         cancellation.Register(() =>
         {
@@ -719,7 +732,7 @@ public partial class DashboardWindow
         chatPane.Children.Add(composer);
         chatPane.Children.Add(conversation);
         WatchActiveSignIn();
-        return FillPage(layout);
+        return canvasContext == null ? FillPage(layout) : layout;
 
         async Task ReloadHistoryAsync()
         {
@@ -729,6 +742,11 @@ public partial class DashboardWindow
                 if (cancellation.IsCancellationRequested)
                     return;
                 savedChats = loaded;
+                var restore = restoreCanvasHistory;
+                restoreCanvasHistory = false;
+                if (restore && canvasContext != null && chat.Turns.Count == 0 && chat.Draft.Length == 0 && chat.Saved == null &&
+                    loaded.FirstOrDefault(item => item.Canvas == canvasContext.BoardId && item.Persona == persona.Id && !item.Hidden) is { } previous)
+                    SwitchChat(FromSavedChat(previous));
                 folder.ToolTip = DockChats.Root;
                 RenderHistory();
             }
@@ -744,7 +762,7 @@ public partial class DashboardWindow
             var hiddenCount = savedChats.Count(item => item.Hidden);
             if (hiddenCount == 0)
                 showHiddenChats = false;
-            var matches = savedChats.Where(item => (showHiddenChats || !item.Hidden) &&
+            var matches = savedChats.Where(item => (canvasContext == null || item.Canvas == canvasContext.BoardId) && (showHiddenChats || !item.Hidden) &&
                 (item.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Persona.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 item.Folder?.Contains(query, StringComparison.OrdinalIgnoreCase) == true))
@@ -994,8 +1012,8 @@ public partial class DashboardWindow
                 await Task.Run(() => DockChats.Delete(entry.Id));
                 savedChats = savedChats.Where(item => item.Id != entry.Id).ToArray();
                 for (var index = 0; index < assistantConversations.Length; index++)
-                    if (assistantConversations[index]?.Id == entry.Id && index != slot)
-                        assistantConversations[index] = new AssistantConversation();
+                    if (GetChat(index).Id == entry.Id && index != slot)
+                        KeepChat(index, new AssistantConversation());
                 if (entry.Id == chat.Id)
                     SwitchChat(new AssistantConversation { SourceIndex = chat.SourceIndex });
                 else
@@ -1018,8 +1036,8 @@ public partial class DashboardWindow
                 SwitchChat(resumed);
             else
             {
-                assistantConversations[targetSlot] = resumed;
-                OpenAssistantConversation(targetSlot);
+                KeepChat(targetSlot, resumed);
+                if (canvasContext == null) OpenAssistantConversation(targetSlot); else canvasContext.SelectRole(targetSlot);
             }
         }
 
@@ -1036,7 +1054,7 @@ public partial class DashboardWindow
         void SwitchChat(AssistantConversation next)
         {
             chat.Draft = prompt.Text;
-            chat = assistantConversations[slot] = next;
+            chat = next; KeepChat(slot, next);
             detailsCard.Visibility = Visibility.Collapsed;
             shownTurns = 40;
             prompt.Text = chat.Draft;
@@ -1269,7 +1287,8 @@ public partial class DashboardWindow
         {
             var turns = chat.Turns.ToArray();
             var snapshot = new SavedChat(chat.Id, persona.Id, chat.Saved?.Title ?? DockChats.Title(turns),
-                DateTimeOffset.UtcNow, turns, provider, modelId, chat.Saved?.Pinned == true, chat.Saved?.Folder);
+                DateTimeOffset.UtcNow, turns, provider, modelId, chat.Saved?.Pinned == true, chat.Saved?.Folder,
+                Canvas: canvasContext?.BoardId ?? chat.Saved?.Canvas);
             await Task.Run(() => DockChats.Save(snapshot, files));
             if (!cancellation.IsCancellationRequested)
                 UpdateSavedChat(snapshot);
@@ -1775,6 +1794,7 @@ public partial class DashboardWindow
                 var personaInstructions = (savedMemory.Length == 0 ? persona.Instructions : persona.Instructions +
                     "\nWhat this person has asked you to keep in mind (from earlier chats, written or approved by them): " +
                     JsonSerializer.Serialize(savedMemory)) + (learn ? AssistantLearning.Instruction : "");
+                if (canvasContext != null) personaInstructions += canvasContext.Instructions();
                 var response = await DockAssistantTurn.RunAsync(persona.Id, personaInstructions, requestTurns,
                     SendWithPreviewAsync,
                     progress =>
@@ -1782,7 +1802,8 @@ public partial class DashboardWindow
                         ++previewVersion;
                         liveText.Visibility = Visibility.Collapsed;
                         status.Text = progress;
-                    }, request.Token, allowHandoff: persona.Id == "casual");
+                    }, request.Token, allowHandoff: persona.Id == "casual", desktop: desktopAccess,
+                    screenImage: ChatMediaRequest.Supports(source.Provider) ? (position, image) => media[position] = [image] : null);
                 ++previewVersion;
                 liveText.Visibility = Visibility.Collapsed;
                 if (cancellation.IsCancellationRequested)
@@ -2010,6 +2031,7 @@ public partial class DashboardWindow
             apply.Margin = new Thickness(0, 0, 5, 0);
             apply.Click += async (_, _) => await ApplyProposalAsync();
             choices.Children.Add(apply);
+            choices.Children.Add(ActionButton("Apply and continue", async () => await ApplyProposalAsync(true)));
             choices.Children.Add(ActionButton("Discard", () =>
             {
                 chat.Actions = [];
@@ -2037,9 +2059,13 @@ public partial class DashboardWindow
                     return;
                 try
                 {
-                    QueueAssistantJob(handoff, workspace, pendingHandoff.Send);
+                    var source = AssistantSources[chat.SourceIndex];
+                    var canvas = canvasContext == null ? null : DockDeskspaces.LocateCanvas(canvasContext.BoardId);
+                    QueueAssistantJob(handoff, workspace, pendingHandoff.Send,
+                        canvas == null ? null : new JobCanvas(canvas.SpaceId, canvas.Canvas.Id, canvasContext!.Selection()),
+                        new JobProvider(source.Provider, assistantModels[chat.SourceIndex] ?? source.Model));
                     chat.Handoff = null;
-                    chat.Turns.Add(new(false, $"{handoff.Name} accepted the job. Track it under Jobs."));
+                    chat.Turns.Add(new(false, $"{handoff.Name} accepted the job. Track it under Jobs on the dashboard."));
                     RenderProposal();
                     RenderConversation();
                     status.Text = "The job can continue after you close this panel.";
@@ -2057,7 +2083,7 @@ public partial class DashboardWindow
             proposal.Children.Add(Card(body));
         }
 
-        async Task ApplyProposalAsync()
+        async Task ApplyProposalAsync(bool continueTask = false)
         {
             var approved = chat.Actions;
             chat.Actions = [];
@@ -2067,23 +2093,37 @@ public partial class DashboardWindow
             try
             {
                 chat.Turns.Add(new(false, await RunDockChangesAsync(approved, request.Token)));
+                try
+                {
+                    var source = AssistantSources[chat.SourceIndex];
+                    await SaveTranscriptAsync(source.Provider, assistantModels[chat.SourceIndex] ?? source.Model, []);
+                }
+                catch (Exception error) when (DockActions.IsActionError(error)) { status.Text = "Changes applied, but chat history could not be saved: " + error.Message; }
             }
             finally
             {
                 if (!cancellation.IsCancellationRequested)
                 {
                     RefreshFocusState();
-                    ShowPage(currentPage);
+                    if (canvasContext == null) ShowPage(currentPage); else canvasContext.Applied();
                     RenderConversation();
                     SetDisclosure();
                 }
                 FinishRequest();
+            }
+            if (continueTask && !cancellation.IsCancellationRequested)
+            {
+                if (!string.IsNullOrWhiteSpace(prompt.Text) || chat.Files.Count > 0)
+                { status.Text = "Changes applied. Your draft is ready to send when you want to continue."; return; }
+                prompt.Text = "Continue the task using the reviewed changes above. Read fresh state before proposing further changes.";
+                await SendAsync();
             }
         }
 
         CancellationTokenSource BeginRequest()
         {
             pending = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+            activeAssistantRequests++;
             busy = true;
             SetBusy(true);
             return pending;
@@ -2091,6 +2131,7 @@ public partial class DashboardWindow
 
         void FinishRequest()
         {
+            if (pending != null) activeAssistantRequests = Math.Max(0, activeAssistantRequests - 1);
             pending = null;
             busy = false;
             if (!cancellation.IsCancellationRequested)
