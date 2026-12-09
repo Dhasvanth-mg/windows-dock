@@ -1,5 +1,15 @@
 # Feature tracker
 
+## Commit, push and launch the current release
+
+- Status: Verified and launched on December 9.
+- Scope: Check the current checkout, commit any pending work using the configured owner identity, push all pending commits and launch the latest verified native dock.
+- Acceptance criteria: Local commits are published, the working tree is clean after the verification record, and the current release runs with Dashboard available. Preserve running apps and external MCP connections.
+- Initial check: The checkout is clean at `7eba948`. The verified `0.9.1500` controller, monitor and dashboard are already running from the canvas-agent release, and startup points to that release.
+- Outcome: Fetched origin successfully. All existing local commits were already published, with main matching origin/main and zero local branch commits absent from origin. No application changes required a new build. All 433 release file hashes passed. The running controller retains full native appearance, eight realized taskbar buttons without clipping and zero overlapping regions. The three raw clipped entries retain the exact recycled-element parking signature documented above. Dashboard's visibility event confirmed it opened on the current `0.9.1500` release. Evidence is in `artifacts/canvas-agents-20261209-final/relaunch-result.json`.
+- Git: This request's verification record is committed and published under the configured owner identity. Application code remains at the verified release source `c7c0e4b`.
+- Remaining work: None. No application code changed, so another test run or release build was unnecessary.
+
 ## Launch the latest dock
 
 - Status: Launched `0.9.1400`, then updated the running dock to the verified canvas-agent release `0.9.1500` below.
