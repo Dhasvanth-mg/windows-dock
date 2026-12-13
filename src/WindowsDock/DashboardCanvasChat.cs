@@ -33,6 +33,8 @@ public partial class DashboardWindow
             Width = 112, HorizontalAlignment = HorizontalAlignment.Right };
         AutomationProperties.SetName(role, "Canvas chat agent");
         DockPanel.SetDock(role, Dock.Right); header.Children.Insert(0, role);
+        var replies = BackgroundRepliesButton();
+        DockPanel.SetDock(replies, Dock.Right); header.Children.Insert(0, replies);
         DockPanel.SetDock(header, Dock.Top); panel.Children.Add(header);
         var host = new ContentControl { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
         panel.Children.Add(host);

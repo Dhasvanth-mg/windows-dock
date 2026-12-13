@@ -76,6 +76,7 @@ public partial class DashboardWindow : Window
         AddTab(DashboardPage.Desk, "Desk");
         AddTab(DashboardPage.Play, "Play");
         HeaderActions.Children.Add(AssistantShortcuts());
+        HeaderActions.Children.Add(BackgroundRepliesButton());
         HeaderActions.Children.Add(SearchLauncherButton());
         dashboardPanelSwitcher = MakePanelSwitcher();
         HeaderActions.Children.Add(dashboardPanelSwitcher);

@@ -11,7 +11,8 @@ namespace WindowsDock;
 public partial class DashboardWindow
 {
     private sealed record DesktopChatBinding(AssistantPersona Persona, Window OriginalOwner, ContentControl Host, FrameworkElement Content,
-        Action Prepare, Action<Window> OwnerChanged, Func<bool> Busy, Action Pause, Func<Task> Continue, Func<bool> PendingScreenTask, CancellationToken Lifetime);
+        Action Prepare, Action<Window> OwnerChanged, Func<bool> Busy, Action Pause, Func<Task> Continue, Func<bool> PendingScreenTask, CancellationToken Lifetime)
+    { internal Window ReturnOwner { get; set; } = OriginalOwner; }
     private sealed record DesktopChat(Window Window, DesktopChatBinding Binding, Guid Grant, Action Refresh);
     private DesktopChat? desktopChat;
     private bool DesktopChatVisible => desktopChat?.Window.IsVisible == true;
@@ -71,7 +72,7 @@ public partial class DashboardWindow
             if (desktopAccess.AuthorityId == grant && desktopAccess.Allows(binding.Persona.Id)) desktopAccess.Stop();
             layout?.Dispose(); host.Content = null;
             binding.Host.Content = binding.Content;
-            binding.OwnerChanged(binding.OriginalOwner);
+            binding.OwnerChanged(binding.ReturnOwner);
             ReportDockVisibility(HasVisibleDockSurface);
             if (releaseWhenIdle && !IsVisible && !HasActiveWork) idleExit.Start();
         };

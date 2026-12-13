@@ -1,223 +1,95 @@
-using System.Text;
+using Markdig;
+using Markdig.Extensions.EmphasisExtras;
+using Markdig.Extensions.Tables;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace WindowsDock;
 
-internal enum MdKind { Paragraph, Heading, Code, Bullet, Number, Quote, Rule }
-
-/// <summary>
-/// One block of a reply. Level is the heading depth or the list indent. Label is the code language, or the
-/// original marker of a numbered item ("3.").
-/// </summary>
+internal enum MdKind { Paragraph, Heading, Code, Bullet, Number, Quote, Rule, Table }
 internal sealed record MdBlock(MdKind Kind, string Text, int Level = 0, string Label = "");
+internal sealed record MdSpan(string Text, bool Bold = false, bool Italic = false, bool Code = false, string? Link = null, bool Strike = false);
 
-internal sealed record MdSpan(string Text, bool Bold = false, bool Italic = false, bool Code = false, string? Link = null);
-
-/// <summary>
-/// The subset of Markdown that chat models actually write: headings, lists, quotes, fenced code, and inline bold,
-/// italic, code and links. Anything else is kept as plain text rather than guessed at. No UI in here.
-/// </summary>
 internal static class ChatMarkdown
 {
-    internal static List<MdBlock> Blocks(string text)
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        .DisableHtml().UsePipeTables(new PipeTableOptions { UseGfmRules = true })
+        .UseTaskLists().UseEmphasisExtras(EmphasisExtraOptions.Strikethrough).UseAutoLinks().Build();
+    internal static MarkdownDocument Parse(string text) => Markdown.Parse(text, Pipeline);
+
+    internal static List<MdBlock> Blocks(string text) => Parse(text).Descendants().OfType<LeafBlock>().Select(block => block switch
     {
-        var blocks = new List<MdBlock>();
-        var paragraph = new List<string>();
-        var lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-        for (var index = 0; index < lines.Length; index++)
-        {
-            var line = lines[index];
-            var trimmed = line.TrimStart();
-            var indent = line.Length - trimmed.Length;
+        CodeBlock code => new MdBlock(MdKind.Code, code.Lines.ToString(), 0, CodeLabel(code)),
+        HeadingBlock heading => new(MdKind.Heading, PlainText(heading.Inline), heading.Level),
+        ThematicBreakBlock => new(MdKind.Rule, ""),
+        _ => new MdBlock(MdKind.Paragraph, Source(text, block))
+    }).ToList();
 
-            if (trimmed.StartsWith("```", StringComparison.Ordinal))
-            {
-                Flush();
-                var language = trimmed[3..].Trim();
-                var code = new List<string>();
-                // An unclosed fence runs to the end of the reply, which is what a cut-off answer looks like.
-                for (index++; index < lines.Length && !lines[index].TrimStart().StartsWith("```", StringComparison.Ordinal); index++)
-                    code.Add(lines[index]);
-                blocks.Add(new(MdKind.Code, string.Join("\n", code), 0, language));
-                continue;
-            }
-            if (trimmed.Length == 0)
-            {
-                Flush();
-                continue;
-            }
-            if (trimmed.StartsWith('|') && trimmed.Length > 1)
-            {
-                // Tables are shown as aligned monospace text rather than rebuilt as a grid.
-                Flush();
-                var rows = new List<string>();
-                for (; index < lines.Length && lines[index].TrimStart().StartsWith('|'); index++)
-                    rows.Add(lines[index].Trim());
-                index--;
-                blocks.Add(new(MdKind.Code, string.Join("\n", rows), 0, "table"));
-                continue;
-            }
-            if (IsRule(trimmed))
-            {
-                Flush();
-                blocks.Add(new(MdKind.Rule, ""));
-                continue;
-            }
-            var hashes = trimmed.TakeWhile(character => character == '#').Count();
-            if (hashes is >= 1 and <= 6 && trimmed.Length > hashes && trimmed[hashes] == ' ')
-            {
-                Flush();
-                blocks.Add(new(MdKind.Heading, trimmed[(hashes + 1)..].Trim().TrimEnd('#').TrimEnd(), hashes));
-                continue;
-            }
-            if (trimmed.StartsWith("> ", StringComparison.Ordinal) || trimmed == ">")
-            {
-                Flush();
-                var quoted = trimmed.Length > 1 ? trimmed[2..] : "";
-                if (blocks.Count > 0 && blocks[^1].Kind == MdKind.Quote)
-                    blocks[^1] = blocks[^1] with { Text = blocks[^1].Text + "\n" + quoted };
-                else
-                    blocks.Add(new(MdKind.Quote, quoted));
-                continue;
-            }
-            if (trimmed.Length > 2 && trimmed[0] is '-' or '*' or '+' && trimmed[1] == ' ')
-            {
-                Flush();
-                blocks.Add(new(MdKind.Bullet, trimmed[2..].Trim(), Math.Min(indent / 2, 4)));
-                continue;
-            }
-            var digits = trimmed.TakeWhile(char.IsAsciiDigit).Count();
-            if (digits is >= 1 and <= 3 && trimmed.Length > digits + 1 && trimmed[digits] is '.' or ')' && trimmed[digits + 1] == ' ')
-            {
-                Flush();
-                blocks.Add(new(MdKind.Number, trimmed[(digits + 2)..].Trim(), Math.Min(indent / 2, 4), trimmed[..digits] + "."));
-                continue;
-            }
-            paragraph.Add(line.Trim());
-        }
-        Flush();
-        return blocks;
+    internal static string CodeLabel(CodeBlock code) => code is FencedCodeBlock fence ?
+        string.Join(" ", new[] { fence.Info, fence.Arguments }.Where(part => !string.IsNullOrWhiteSpace(part))) : "";
 
-        void Flush()
-        {
-            if (paragraph.Count == 0)
-                return;
-            blocks.Add(new(MdKind.Paragraph, string.Join("\n", paragraph)));
-            paragraph.Clear();
-        }
-
-        static bool IsRule(string line) =>
-            line.Length >= 3 && line[0] is '-' or '*' or '_' && line.All(character => character == line[0] || character == ' ') &&
-            line.Count(character => character == line[0]) >= 3;
-    }
+    internal static string Source(string text, MarkdownObject node) => node.Span.Start >= 0 && node.Span.End < text.Length
+        ? text.Substring(node.Span.Start, node.Span.Length) : "";
 
     internal static List<MdSpan> Spans(string text)
     {
         var spans = new List<MdSpan>();
-        Read(text, false, false, spans);
+        foreach (var paragraph in Parse(text).OfType<ParagraphBlock>()) Read(paragraph.Inline, false, false, false, null);
         return spans;
+        void Read(ContainerInline? parent, bool bold, bool italic, bool strike, string? link)
+        {
+            if (parent == null) return;
+            foreach (var inline in parent)
+                switch (inline)
+                {
+                    case LiteralInline literal: spans.Add(new(literal.Content.ToString(), bold, italic, Link: link, Strike: strike)); break;
+                    case CodeInline code: spans.Add(new(code.Content, bold, italic, true, link, strike)); break;
+                    case HtmlEntityInline entity: spans.Add(new(entity.Transcoded.ToString(), bold, italic, Link: link, Strike: strike)); break;
+                    case LineBreakInline line: spans.Add(new(line.IsHard ? "\n" : " ", bold, italic, Link: link, Strike: strike)); break;
+                    case EmphasisInline emphasis:
+                        Read(emphasis, bold || emphasis.DelimiterChar != '~' && emphasis.DelimiterCount >= 2,
+                            italic || emphasis.DelimiterChar != '~' && emphasis.DelimiterCount == 1,
+                            strike || emphasis.DelimiterChar == '~', link); break;
+                    case LinkInline target: Read(target, bold, italic, strike, WebLink(target.Url ?? "")); break;
+                    case AutolinkInline target: spans.Add(new(target.Url, bold, italic, Link: WebLink(target.Url), Strike: strike)); break;
+                    case ContainerInline container: Read(container, bold, italic, strike, link); break;
+                }
+        }
     }
 
-    private static void Read(string text, bool bold, bool italic, List<MdSpan> spans)
+    internal static string PlainText(ContainerInline? inline) => inline == null ? "" : string.Concat(inline.Select(item => item switch
     {
-        var plain = new StringBuilder();
-        for (var index = 0; index < text.Length; index++)
-        {
-            var character = text[index];
-            if (character == '`')
-            {
-                var end = text.IndexOf('`', index + 1);
-                if (end > index + 1)
-                {
-                    Flush();
-                    spans.Add(new(text[(index + 1)..end], bold, italic, Code: true));
-                    index = end;
-                    continue;
-                }
-            }
-            else if (character is '*' or '_' && index + 1 < text.Length && text[index + 1] == character)
-            {
-                var marker = new string(character, 2);
-                var end = text.IndexOf(marker, index + 2, StringComparison.Ordinal);
-                if (end > index + 2)
-                {
-                    Flush();
-                    Read(text[(index + 2)..end], true, italic, spans);
-                    index = end + 1;
-                    continue;
-                }
-            }
-            else if (character is '*' or '_' && index + 1 < text.Length && !char.IsWhiteSpace(text[index + 1]) &&
-                     (character == '*' || index == 0 || !char.IsLetterOrDigit(text[index - 1])))
-            {
-                // An underscore inside a word (snake_case) is just an underscore.
-                var end = text.IndexOf(character, index + 1);
-                if (end > index + 1 && !char.IsWhiteSpace(text[end - 1]) &&
-                    (character == '*' || end + 1 == text.Length || !char.IsLetterOrDigit(text[end + 1])))
-                {
-                    Flush();
-                    Read(text[(index + 1)..end], bold, true, spans);
-                    index = end;
-                    continue;
-                }
-            }
-            else if (character == '[')
-            {
-                var close = text.IndexOf("](", index + 1, StringComparison.Ordinal);
-                var end = close < 0 ? -1 : text.IndexOf(')', close + 2);
-                if (close > index + 1 && end > close + 2 && WebLink(text[(close + 2)..end].Trim()) is { } target)
-                {
-                    Flush();
-                    spans.Add(new(text[(index + 1)..close], bold, italic, Link: target));
-                    index = end;
-                    continue;
-                }
-            }
-            else if (character == 'h' && (text.AsSpan(index).StartsWith("https://") || text.AsSpan(index).StartsWith("http://")))
-            {
-                var end = index;
-                while (end < text.Length && !char.IsWhiteSpace(text[end]) && text[end] is not ('<' or '>' or '"'))
-                    end++;
-                while (end > index && text[end - 1] is '.' or ',' or ')' or ';' or ':' or '!' or '?')
-                    end--;
-                if (WebLink(text[index..end]) is { } target)
-                {
-                    Flush();
-                    spans.Add(new(text[index..end], bold, italic, Link: target));
-                    index = end - 1;
-                    continue;
-                }
-            }
-            plain.Append(character);
-        }
-        Flush();
+        LiteralInline literal => literal.Content.ToString(), CodeInline code => code.Content,
+        HtmlEntityInline entity => entity.Transcoded.ToString(), LineBreakInline => " ",
+        AutolinkInline link => link.Url, ContainerInline container => PlainText(container), _ => ""
+    }));
 
-        void Flush()
-        {
-            if (plain.Length == 0)
-                return;
-            spans.Add(new(plain.ToString(), bold, italic));
-            plain.Clear();
-        }
+    internal static bool IsControlPreview(string text)
+    {
+        var start = text.AsSpan().TrimStart();
+        if (start.IsEmpty) return false;
+        if (start[0] == '{') return true;
+        if (start is "`" or "``") return true;
+        if (!start.StartsWith("```") && !start.StartsWith("~~~")) return false;
+        var line = start.IndexOf('\n');
+        if (line < 0) return true;
+        var language = start[3..line].Trim();
+        return (language.IsEmpty || language.Equals("json", StringComparison.OrdinalIgnoreCase)) && start[(line + 1)..].TrimStart().StartsWith("{");
     }
 
-    /// <summary>Only ordinary web addresses become clickable. A model cannot make a link that runs something local.</summary>
     internal static string? WebLink(string target) =>
         Uri.TryCreate(target, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http" && uri.UserInfo.Length == 0
             ? uri.AbsoluteUri : null;
-
     internal static string? NamedFile(string label)
     {
         var marker = label.IndexOf("filename=", StringComparison.OrdinalIgnoreCase);
-        if (marker < 0)
-            return null;
+        if (marker < 0) return null;
         var name = label[(marker + 9)..].Trim().Trim('"');
         return DockChats.IsLeaf(name) ? name : null;
     }
-
     internal static string SuggestedName(string label, int turn, int block)
     {
-        if (NamedFile(label) is { } name)
-            return name;
+        if (NamedFile(label) is { } name) return name;
         var extension = label.Split(' ', 2)[0].ToLowerInvariant() switch
         {
             "bash" or "sh" => "sh", "cs" or "csharp" => "cs", "css" => "css", "html" => "html",
