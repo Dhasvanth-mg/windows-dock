@@ -14,10 +14,7 @@ internal static class TextModelClient
 {
     internal const string GeminiSummaryModel = "gemini-3.5-flash-lite";
     internal const string GroqSummaryModel = "qwen/qwen3.8-27b";
-    private static readonly HttpClient ChatClient = new(new HttpClientHandler { AllowAutoRedirect = false })
-    {
-        Timeout = TimeSpan.FromSeconds(45)
-    };
+    private static readonly HttpClient ChatClient = ModelResponseDeadline.CreateClient();
 
     internal static Task<string> SummarizeAsync(AssistantProvider provider, string model, string? key, string reply,
         CancellationToken cancellation, bool notifications = false)
@@ -92,20 +89,24 @@ internal static class TextModelClient
                 body["stream"] = true;
             request.Content = JsonContent.Create(body);
         }
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(preview == null ? TimeSpan.FromSeconds(45) : TimeSpan.FromMinutes(2));
-        using var response = await ChatClient.SendAsync(request,
-            preview == null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead,
-            timeout.Token);
-        response.EnsureSuccessStatusCode();
-        if (preview != null)
+        using var deadline = new ModelResponseDeadline(cancellation, preview == null ? ModelResponseLimits.Summary : ModelResponseLimits.Interactive);
+        try
         {
-            using var stream = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
-            return await ChatStream.ReadEventsAsync(stream, provider, preview, timeout.Token);
+            using var response = await ChatClient.SendAsync(request,
+                preview == null ? HttpCompletionOption.ResponseContentRead : HttpCompletionOption.ResponseHeadersRead,
+                deadline.Token);
+            deadline.HeadersReceived();
+            response.EnsureSuccessStatusCode();
+            if (preview != null)
+            {
+                using var stream = new StreamReader(await response.Content.ReadAsStreamAsync(deadline.Token));
+                return await ChatStream.ReadEventsAsync(stream, provider, preview, deadline.Token, deadline.Activity);
+            }
+            using var result = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: deadline.Token);
+            return result == null ? "" : provider == AssistantProvider.ClaudeApi
+                ? ReadClaudeResponse(result.RootElement) : ReadResponse(gemini, result.RootElement);
         }
-        using var result = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: cancellation);
-        return result == null ? "" : provider == AssistantProvider.ClaudeApi
-            ? ReadClaudeResponse(result.RootElement) : ReadResponse(gemini, result.RootElement);
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { throw deadline.Error(provider.ToString()); }
     }
 
     private static string ReadClaudeResponse(JsonElement root) =>

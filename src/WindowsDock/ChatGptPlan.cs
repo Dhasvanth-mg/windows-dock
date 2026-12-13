@@ -59,6 +59,7 @@ internal static class ChatGptPlan
     private const string CallbackPath = "/auth/callback";
     private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
         { Timeout = TimeSpan.FromSeconds(40) };
+    private static readonly HttpClient ResponsesHttp = ModelResponseDeadline.CreateClient();
     private static readonly SemaphoreSlim TokenGate = new(1);
 
     internal static PlanAccount[] Load()
@@ -194,46 +195,82 @@ internal static class ChatGptPlan
 
     internal static async Task<string> SendAsync(PlanAccount account, string model, string instructions,
         (bool User, string Text)[] turns, CancellationToken cancellation, IReadOnlyDictionary<int, ChatMedia[]>? media = null,
-        Action<string>? preview = null)
+        Action<string>? preview = null, Action<string>? progress = null)
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromSeconds(90));
-        var token = timeout.Token;
+        progress?.Invoke("Connecting to ChatGPT plan…");
+        string access;
+        try { access = await AccessAsync(account, cancellation); }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        { throw new PlanException("Refreshing the ChatGPT connection timed out. Retry the saved message."); }
         using var request = new HttpRequestMessage(HttpMethod.Post, Resource + "/responses");
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await AccessAsync(account, token));
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", access);
         request.Content = JsonContent.Create(new
         {
             model, instructions, store = false, stream = true,
             input = turns.Select((turn, index) => new { role = turn.User ? "user" : "assistant",
                 content = ChatMediaRequest.Content(AssistantProvider.ChatGptPlan, turn.Text, media?.GetValueOrDefault(index)) })
         });
-        using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
-        await EnsureResponseAsync(response, token);
-        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(token));
-        return await ReadStreamAsync(reader, token, preview);
+        progress?.Invoke(media?.Values.Any(files => files.Any(file => file.MediaType == "application/pdf")) == true ? "Sending PDF to ChatGPT plan…" : "Sending to ChatGPT plan…");
+        return await SendResponseAsync(ResponsesHttp, request, cancellation, preview, progress);
     }
 
-    private static async Task<string> ReadStreamAsync(TextReader reader, CancellationToken token, Action<string>? preview)
+    internal static async Task<string> SendResponseAsync(HttpClient client, HttpRequestMessage request, CancellationToken cancellation,
+        Action<string>? preview = null, Action<string>? progress = null, ModelResponseLimits? limits = null, TimeProvider? clock = null)
+    {
+        using var deadline = new ModelResponseDeadline(cancellation, limits, clock);
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+            deadline.HeadersReceived();
+            await EnsureResponseAsync(response, deadline.Token);
+            progress?.Invoke("ChatGPT is working on the request…");
+            using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(deadline.Token));
+            return await ReadStreamAsync(reader, deadline, preview, progress);
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { throw deadline.Error("ChatGPT plan"); }
+    }
+
+    private static async Task<string> ReadStreamAsync(TextReader reader, ModelResponseDeadline deadline, Action<string>? preview, Action<string>? progress)
     {
         var text = new ChatStream(preview);
-        while (await reader.ReadLineAsync(token) is { } line)
+        string? stage = null;
+        while (await reader.ReadLineAsync(deadline.Token) is { } line)
         {
-            if (!line.StartsWith("data: ", StringComparison.Ordinal) || line == "data: [DONE]")
-                continue;
-            using var data = JsonDocument.Parse(line.AsMemory(6));
+            deadline.Activity();
+            if (!line.StartsWith("data:", StringComparison.Ordinal)) continue;
+            var payload = line.AsMemory(5).TrimStart();
+            if (payload.Span.SequenceEqual("[DONE]")) continue;
+            using var data = JsonDocument.Parse(payload);
             var root = data.RootElement;
             switch (String(root, "type"))
             {
                 case "response.output_text.delta":
+                    Stage("Receiving the ChatGPT reply…");
                     text.Append(String(root, "delta"));
                     break;
-                case "response.completed": return text.Complete();
+                case "response.created": case "response.in_progress":
+                case "response.reasoning_summary_part.added": case "response.reasoning_summary_text.delta":
+                    Stage("ChatGPT is thinking…"); break;
+                case "response.output_item.added":
+                    if (String(Property(root, "item"), "type") == "reasoning") Stage("ChatGPT is thinking…");
+                    break;
+                case "response.completed":
+                    var complete = text.Complete();
+                    if (complete.Length > 0) return complete;
+                    var output = Property(Property(root, "response"), "output");
+                    if (output.ValueKind == JsonValueKind.Array)
+                        foreach (var item in output.EnumerateArray())
+                            if (Property(item, "content") is { ValueKind: JsonValueKind.Array } content)
+                                foreach (var part in content.EnumerateArray())
+                                    if (String(part, "type") == "output_text") text.Append(String(part, "text"));
+                    return text.Complete();
                 case "response.incomplete": throw new PlanException("ChatGPT returned an incomplete response.");
                 case "response.failed": throw ResponseError(String(Property(Property(root, "response"), "error"), "code"));
                 case "error": throw ResponseError(String(root, "code") ?? String(Property(root, "error"), "code"));
             }
         }
         throw new PlanException("The ChatGPT response ended before completion.");
+        void Stage(string value) { if (stage != value) { stage = value; progress?.Invoke(value); } }
     }
 
     private static async Task<string> AccessAsync(PlanAccount account, CancellationToken token)

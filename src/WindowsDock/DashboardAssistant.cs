@@ -331,8 +331,12 @@ public partial class DashboardWindow
         liveFigure.Thinking = true;
         liveFigure.HorizontalAlignment = HorizontalAlignment.Left;
         liveFigure.Margin = new Thickness(-2, 0, 0, 4);
+        var liveProgress = Text("Starting", 12, AssistantSecondary);
+        liveProgress.TextWrapping = TextWrapping.Wrap;
+        liveProgress.Margin = new Thickness(0, 0, 0, 8);
+        AutomationProperties.SetName(liveProgress, "Agent work status");
         var live = new StackPanel { Margin = new Thickness(0, 6, 0, 12), Visibility = Visibility.Collapsed,
-            Children = { liveFigure, liveText } };
+            Children = { liveFigure, liveProgress, liveText } };
         var welcomeFigure = PersonaPortrait(persona, 64, lively: true);
         var welcome = new StackPanel { Margin = new Thickness(24, 26, 24, 8), Children = { welcomeFigure, intro, starters } };
         var thread = new StackPanel { Margin = new Thickness(4, 0, 14, 4), Children = { welcome, messages, live } };
@@ -449,6 +453,7 @@ public partial class DashboardWindow
         var localModelStatus = "";
         var updating = false;
         var busy = false;
+        var workProgress = new AssistantWorkProgress();
         var screenRun = false;
         var resumeTask = false;
         var liveUpdates = new DockAgentUpdates();
@@ -464,7 +469,7 @@ public partial class DashboardWindow
         Guid? renamingChat = null, deletingChat = null;
         var catalog = new Dictionary<string, PlanModel[]>();
         var cooldownTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
-        cooldownTimer.Tick += (_, _) => SetBusy(busy);
+        cooldownTimer.Tick += (_, _) => { SetBusy(busy); RefreshWorkProgress(); };
         var preferred = ChatGptPlan.Load().FirstOrDefault()?.ClientId;
         continueRun.Click += async (_, _) =>
         {
@@ -1454,6 +1459,18 @@ public partial class DashboardWindow
             if (desktopChat is { } floating && floating.Binding == desktopBinding) floating.Refresh();
         }
 
+        void SetWorkStage(string stage)
+        {
+            if (!busy || cancellation.IsCancellationRequested) return;
+            workProgress.Update(stage); RefreshWorkProgress();
+        }
+        void RefreshWorkProgress()
+        {
+            if (!busy || !workProgress.Active) return;
+            liveProgress.Text = workProgress.Display;
+            status.Text = workProgress.Display;
+        }
+
         void RefreshRetry()
         {
             chatFiles.IsEnabled = chat.Turns.Count > 0;
@@ -1852,7 +1869,7 @@ public partial class DashboardWindow
                     RenderConversation();
                     RenderAttachment();
                 }
-                status.Text = $"Waiting for {source.Label}…";
+                SetWorkStage($"Waiting for {source.Label}…");
                 var learn = learning.IsChecked == true;
                 var personaInstructions = (savedMemory.Length == 0 ? persona.Instructions : persona.Instructions +
                     "\nWhat this person has asked you to keep in mind (from earlier chats, written or approved by them): " +
@@ -1864,7 +1881,7 @@ public partial class DashboardWindow
                     {
                         ++previewVersion;
                         liveText.Visibility = Visibility.Collapsed;
-                        status.Text = progress;
+                        SetWorkStage(progress);
                     }, request.Token, allowHandoff: persona.Id == "casual", desktop: desktopAccess,
                     screenImage: ChatMediaRequest.Supports(source.Provider) ? (position, image) => { screenMedia.Add(position); media[position] = [image]; } : null,
                     updates: screenRun ? liveUpdates : null, activity: entry => screenLog.Add(entry),
@@ -1972,6 +1989,10 @@ public partial class DashboardWindow
                 if (!isLocal && error.StatusCode is (HttpStatusCode.TooManyRequests or HttpStatusCode.PaymentRequired))
                     OfferFallback();
             }
+            catch (ModelResponseTimeoutException error)
+            {
+                status.Text = error.Message + " Your message and attachments are saved. Retry when ready.";
+            }
             catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
             {
                 status.Text = request.IsCancellationRequested ? "Request canceled." : "The provider took too long to respond.";
@@ -2033,7 +2054,7 @@ public partial class DashboardWindow
                     fallbackKey = alternateKey;
                     if (isPlan && account != null)
                         assistantPlanCooldowns[account.ClientId] = DateTimeOffset.UtcNow.AddMinutes(1);
-                    status.Text = $"Usage limit reached. Waiting for {alternate.Label}…";
+                    SetWorkStage($"Usage limit reached. Waiting for {alternate.Label}…");
                     return await SendToProvider(instructions, messages, token, media, MakePreview());
                 }
             }
@@ -2045,6 +2066,8 @@ public partial class DashboardWindow
                 return text => Dispatcher.InvokeAsync(() =>
                 {
                     var prefix = text.AsSpan().TrimStart();
+                    if (version == previewVersion && busy && !prefix.IsEmpty)
+                        SetWorkStage(prefix[0] is '{' or '`' ? "Preparing changes…" : "Receiving reply…");
                     if (version != previewVersion || !busy || cancellation.IsCancellationRequested || prefix.IsEmpty ||
                         prefix[0] is '{' or '`')
                         return;
@@ -2061,7 +2084,7 @@ public partial class DashboardWindow
                 AssistantTransportOverride != null ? AssistantTransportOverride(instructions, messages, token) :
                 usedFallback != null ? TextModelClient.SendChat(usedFallback.Provider, fallbackModel!, fallbackKey!, messages.ToArray(),
                     token, instructions, attachments, previewReply) :
-                isPlan ? ChatGptPlan.SendAsync(account!, modelId, instructions, messages.ToArray(), token, attachments, previewReply) :
+                isPlan ? ChatGptPlan.SendAsync(account!, modelId, instructions, messages.ToArray(), token, attachments, previewReply, SetWorkStage) :
                     isLocal ? OllamaTextModel.Local.ChatAsync(modelId, instructions, messages, token, previewReply) :
                     isCli ? CodingSummaryClient.ChatAsync(source.Provider, modelId, instructions, messages, token) :
                     TextModelClient.SendChat(source.Provider, modelId, apiKey!, messages.ToArray(), token, instructions, attachments, previewReply);
@@ -2165,7 +2188,7 @@ public partial class DashboardWindow
             chat.Actions = [];
             RenderProposal();
             using var request = BeginRequest();
-            status.Text = "Applying dock changes…";
+            SetWorkStage("Applying dock changes…");
             try
             {
                 chat.Turns.Add(new(false, await RunDockChangesAsync(approved, request.Token)));
@@ -2200,12 +2223,14 @@ public partial class DashboardWindow
         {
             pending = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
             activeAssistantRequests++;
+            workProgress.Start();
             screenRun = automaticScreen;
             if (automaticScreen && chat.Actions.Length > 0 && chat.Actions.All(action => action.Name.StartsWith("screen_", StringComparison.Ordinal)))
             { chat.Actions = []; RenderProposal(); }
             liveUpdates.Drain(); liveUpdates.Editing(false);
             busy = true;
             SetBusy(true);
+            RefreshWorkProgress();
             return pending;
         }
 
@@ -2214,6 +2239,7 @@ public partial class DashboardWindow
             if (pending != null) activeAssistantRequests = Math.Max(0, activeAssistantRequests - 1);
             pending = null;
             busy = false;
+            workProgress.Finish();
             screenRun = false;
             liveUpdates.Editing(false);
             if (!cancellation.IsCancellationRequested)

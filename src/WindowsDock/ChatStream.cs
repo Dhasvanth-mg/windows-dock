@@ -32,12 +32,13 @@ internal sealed class ChatStream(Action<string>? preview)
     }
 
     internal static async Task<string> ReadEventsAsync(TextReader reader, AssistantProvider provider,
-        Action<string> preview, CancellationToken cancellation)
+        Action<string> preview, CancellationToken cancellation, Action? activity = null)
     {
         var text = new ChatStream(preview);
         var finished = false;
         while (await reader.ReadLineAsync(cancellation).ConfigureAwait(false) is { } line)
         {
+            activity?.Invoke();
             if (!line.StartsWith("data:", StringComparison.Ordinal))
                 continue;
             var payload = line.AsMemory(5).TrimStart();
