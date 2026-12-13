@@ -1,5 +1,14 @@
 # Feature tracker
 
+## Launch the newest release on December 12
+
+- Status: Verified and launched on December 12.
+- Scope: Identify the newest stable local release, check for newer application commits and launch its Dashboard.
+- Acceptance criteria: The latest verified application build runs with its native taskbar attachment and Dashboard available, without duplicate controllers or disruption to external MCP connections.
+- Initial check: The working tree is clean at `400dbec`. The most recent package and startup entry both point to `0.9.1600`, whose controller, monitor and dashboard are already running.
+- Outcome: Fetched origin and confirmed main matches origin/main. No application source has changed since the verified `5d79546` build, and no newer local stable package exists. All 433 file hashes passed for `0.9.1600`. Its existing controller 508, monitor 3176 and dashboard 27408 were preserved. The native attachment remains active with seven realized items, zero realized clipping and zero overlapping regions. Two additional visual children have the exact recycled-element parking signature. Dashboard's visibility event confirmed it opened. Startup remains registered to the newest release. External MCP processes were preserved. Evidence is under `artifacts/launch-20261212`.
+- Remaining work: None. No application changes, rebuild or additional tests were necessary.
+
 ## Continuous screen control with a visible live chat
 
 - Status: Built, verified, pushed and deployed on December 9 as `0.9.1600` from `5d79546`.
