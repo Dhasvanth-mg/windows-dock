@@ -1,5 +1,15 @@
 # Feature tracker
 
+## Add the supplied business analysis to the ObjectDNS mind map
+
+- Status: Added to the live dock-owned board and verified on December 14.
+- Scope: Read the pasted ObjectDNS assessment and add its full substance to the existing ObjectDNS board as connected, clearly grouped branches.
+- Acceptance criteria: Cover the assessment, product layers, positioning, recovery boundary, competitors, business model, pricing/revenue scenarios, phased roadmap, demonstration, risks and strategic verdict. Preserve labels distinguishing opinion, illustrative figures and proposed timelines from validated results. Retain existing and locked content, avoid duplicating covered branches, and apply revision-checked, undoable edits. Verify persistence, connections and readable layout using the dock's canvas APIs.
+- Implementation: Added a third section, `03 / BUSINESS ASSESSMENT`, below the existing protocol and multi-cloud backup material. Ten categories and 31 detail cards cover the full supplied analysis: eight qualitative ratings and the overall score, the three product layers and six customer outcomes, application-recovery boundaries, all eight named alternatives, differentiation, five business risks, the five pricing tiers, all five revenue scenarios and their assumptions, four roadmap phases, the failover/refusal demonstration and strategic direction. Source qualifications remain visible, and the commercial roadmap/pricing example is distinguished from the earlier prototype schedule and service-level plans.
+- Verification: Read the original 127-item board and applied two revision-checked 42-operation edits through the dock's canvas editing APIs. All original items retain identical field values. The saved board contains 211 items, including 42 new content nodes and 42 new connections. Every new content node connects to the existing validation branch, no new nodes overlap, and two undo steps restore the exact original item list. Side anchors keep the longer category links clear of the text cards. The native renderer measured all 42 new text cards at the app's 14-pixel font without clipping, and the rendered sections were inspected. Evidence, snapshots, review previews and the final native image are under `artifacts/objectdns-analysis-20261214`.
+- Limits: The pasted material was organized as supplied rather than independently validating business claims or pricing. Opinion scores, prices, revenue arithmetic and timelines are labelled accordingly. This was a saved-board edit with no application source changes, provider call, restart or rebuild of the installed app. The dock-owned map and source attachment remain outside Git.
+- Remaining work: None for this request.
+
 ## Format agent replies as a polished chat conversation
 
 - Status: Built, verified, pushed and running as `0.9.1800` on December 12.
